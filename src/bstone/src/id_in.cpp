@@ -93,6 +93,7 @@ bool allcaps = false;
 
 Bindings in_bindings;
 bool in_is_mouse_grabbed = false;
+bool in_is_menu_active = false;
 static bool in_last_is_mouse_grabbed = false;
 
 auto in_is_lalt_pressed = false;
@@ -566,7 +567,7 @@ void in_handle_mouse_buttons(const bstone::sys::MouseButtonEvent& e)
 	{
 		auto apply_key = true;
 
-		if (!in_is_mouse_grabbed)
+		if (!in_is_mouse_grabbed && !in_is_menu_active)
 		{
 			if (in_grab_mouse(true))
 			{

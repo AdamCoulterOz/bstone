@@ -362,6 +362,10 @@ std::uint8_t IN_MouseButtons();
 
 extern bool in_is_mouse_grabbed;
 
+// Set while a control panel is up. The panels are keyboard-driven, so the
+// pointer is released for them, and a click must not take it back early.
+extern bool in_is_menu_active;
+
 bool in_grab_mouse(bool grab);
 void in_handle_events();
 void in_get_mouse_deltas(int& dx, int& dy);

@@ -1952,6 +1952,9 @@ void PlayLoop()
 
 	playstate = ex_stillplaying;
 
+	// Play owns the pointer; the panels and the front-end do not.
+	in_grab_mouse(true);
+
 	framecount = frameon = 0;
 	anglefrac = 0;
 	buttonstate.reset();

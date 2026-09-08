@@ -1767,11 +1767,23 @@ void US_ControlPanel(
 	is_full_menu_active = (scancode != ScanCode::sc_f7 && scancode != ScanCode::sc_f10);
 	sd_pause_scene_sfx(true);
 
+	// The panels are keyboard-driven, so the pointer goes back to the desktop
+	// for their duration. It is taken again only if play resumes: a new or
+	// loaded game takes it on its own, and the front-end never should.
+	in_is_menu_active = true;
+	const bool was_mouse_grabbed = in_is_mouse_grabbed;
+	in_grab_mouse(false);
+
 	const auto guard_flag = bstone::make_scope_exit(
 		[&]()
 		{
 			is_full_menu_active = false;
 			sd_pause_scene_sfx(false);
+			in_is_menu_active = false;
+			if (was_mouse_grabbed && ingame && playstate == ex_stillplaying)
+			{
+				in_grab_mouse(true);
+			}
 		});
 
 	// BBi
