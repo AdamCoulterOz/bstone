@@ -2433,6 +2433,11 @@ try {
 	return result;
 } BSTONE_END_FUNC_CATCH_ALL_THROW_NESTED
 
+int vid_get_display_refresh_rate()
+{
+	return static_cast<int>(vid_display_mode_.refresh_rate);
+}
+
 void vid_draw_ui_sprite(
 	int sprite_id,
 	int center_x,

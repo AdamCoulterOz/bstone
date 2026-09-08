@@ -419,7 +419,7 @@ CP_iteminfo SwitchItems = {MENU_X, 0, 0, 0, 0, 9, {87, -1, 132, 7, 1}};
 
 // BBi
 CP_iteminfo video_items = {MENU_X, MENU_Y + 30, 6, 0, 0, 9, {77, -1, 154, 7, 1}};
-CP_iteminfo video_mode_items = {MENU_X - 31, MENU_Y + 10, 8, 0, 0, 9, {67, -1, 184, 7, 1}};
+CP_iteminfo video_mode_items = {MENU_X - 31, MENU_Y + 10, 9, 0, 0, 9, {67, -1, 184, 7, 1}};
 CP_iteminfo texturing_items = {MENU_X, MENU_Y + 10, 7, 0, 0, 9, {77, -1, 154, 7, 1}};
 CP_iteminfo adjust_colors_items{
 	.x = MENU_X,
@@ -565,6 +565,7 @@ CP_itemtype video_mode_menu[] =
 {
 	{AT_ENABLED, "RENDERER", nullptr},
 	{AT_ENABLED, "DISPLAY MODE", nullptr},
+	{AT_ENABLED, "REFRESH RATE", nullptr},
 	{AT_ENABLED, "WINDOW MODE", nullptr},
 	{AT_ENABLED, "VSYNC", nullptr},
 	{AT_ENABLED, "ANTI-ALIASING TYPE", nullptr},
@@ -5020,6 +5021,12 @@ int menu_video_mode_renderer_index_;
 VidRendererTypes menu_video_mode_renderer_types_;
 int menu_video_mode_sizes_index_;
 VidWindowSizes menu_video_mode_sizes_;
+
+// Every mode as listed, and from it the sizes on their own and the rates the
+// chosen size comes in, so each is a short walk rather than every pairing.
+VidWindowSizes menu_video_mode_modes_;
+int menu_video_mode_refresh_rates_index_;
+std::vector<int> menu_video_mode_refresh_rates_;
 WindowMode menu_video_mode_window_mode_;
 
 VideoModeCfg menu_video_mode_cfg_;
@@ -5031,27 +5038,56 @@ void menu_video_mode_set_renderer_type(
 	video_mode_cfg.renderer_type = menu_video_mode_renderer_types_[menu_video_mode_renderer_index_];
 }
 
+// Collects the rates the chosen size is available at, keeping the rate
+// already chosen when the new size has it too.
+void menu_video_mode_update_refresh_rates()
+{
+	const auto& size = menu_video_mode_sizes_[menu_video_mode_sizes_index_];
+	const int old_rate = menu_video_mode_refresh_rates_.empty()
+		? 0
+		: menu_video_mode_refresh_rates_[menu_video_mode_refresh_rates_index_];
+
+	menu_video_mode_refresh_rates_.clear();
+	for (const auto& mode : menu_video_mode_modes_)
+	{
+		if (mode.width == size.width && mode.height == size.height)
+		{
+			menu_video_mode_refresh_rates_.push_back(mode.refresh_rate);
+		}
+	}
+
+	const auto old_rate_iter = std::find(
+		menu_video_mode_refresh_rates_.cbegin(),
+		menu_video_mode_refresh_rates_.cend(),
+		old_rate);
+	menu_video_mode_refresh_rates_index_ = (old_rate_iter == menu_video_mode_refresh_rates_.cend())
+		? 0
+		: static_cast<int>(old_rate_iter - menu_video_mode_refresh_rates_.cbegin());
+}
+
 void menu_video_mode_set_display_mode(
 	VideoModeCfg& video_mode_cfg)
 {
 	const auto& window_size = menu_video_mode_sizes_[menu_video_mode_sizes_index_];
 	video_mode_cfg.width = window_size.width;
 	video_mode_cfg.height = window_size.height;
-	video_mode_cfg.refresh_rate = window_size.refresh_rate;
+	video_mode_cfg.refresh_rate = menu_video_mode_refresh_rates_[menu_video_mode_refresh_rates_index_];
 }
 
 bool menu_video_mode_picks_display_mode();
 
 void menu_video_mode_update_display_mode_row()
 {
-	video_mode_menu[1].active = (menu_video_mode_picks_display_mode() ? AT_ENABLED : AT_DISABLED);
+	const auto active = (menu_video_mode_picks_display_mode() ? AT_ENABLED : AT_DISABLED);
+	video_mode_menu[1].active = active;
+	video_mode_menu[2].active = active;
 }
 
 void menu_video_mode_update_apply_button()
 {
 	const auto is_modified = (menu_video_mode_cfg_ != menu_video_mode_cfg_saved_);
 
-	video_mode_menu[7].active = (is_modified ? AT_ENABLED : AT_DISABLED);
+	video_mode_menu[8].active = (is_modified ? AT_ENABLED : AT_DISABLED);
 }
 
 int menu_video_mode_aa_factor_adjust(
@@ -5144,8 +5180,7 @@ std::string menu_video_mode_size_get_string(
 {
 	return
 		std::to_string(static_cast<int>(size.width * size.pixel_density)) + " X " +
-		std::to_string(static_cast<int>(size.height * size.pixel_density)) + " " +
-		std::to_string(size.refresh_rate) + "HZ";
+		std::to_string(static_cast<int>(size.height * size.pixel_density));
 }
 
 // Only exclusive fullscreen picks a display mode. The other modes draw at
@@ -5160,6 +5195,11 @@ std::string menu_video_mode_native_size_get_string()
 bool menu_video_mode_picks_display_mode()
 {
 	return menu_video_mode_cfg_.window_mode == WindowMode::fullscreen;
+}
+
+std::string menu_video_mode_refresh_rate_get_string(int refresh_rate)
+{
+	return std::to_string(refresh_rate) + "HZ";
 }
 
 const std::string& menu_video_mode_aa_type_get_string(
@@ -5264,25 +5304,42 @@ void video_mode_draw_menu()
 	}
 
 	{
-		menu_video_mode_sizes_index_ = 0;
-		menu_video_mode_sizes_ = vid_get_window_size_list();
+		menu_video_mode_modes_ = vid_get_window_size_list();
+		menu_video_mode_sizes_.clear();
+		for (const auto& mode : menu_video_mode_modes_)
+		{
+			const auto same_size_iter = std::find_if(
+				menu_video_mode_sizes_.cbegin(),
+				menu_video_mode_sizes_.cend(),
+				[&mode](const VidWindowSize& size)
+				{
+					return size.width == mode.width && size.height == mode.height;
+				});
+			if (same_size_iter == menu_video_mode_sizes_.cend())
+			{
+				menu_video_mode_sizes_.push_back(mode);
+			}
+		}
 		menu_video_mode_update_display_mode_row();
 
-		const auto current_mode_iter = std::find_if(
+		const auto current_size_iter = std::find_if(
 			menu_video_mode_sizes_.cbegin(),
 			menu_video_mode_sizes_.cend(),
-			[](const VidWindowSize& mode)
+			[](const VidWindowSize& size)
 			{
 				return
-					mode.width == menu_video_mode_cfg_.width &&
-					mode.height == menu_video_mode_cfg_.height &&
-					mode.refresh_rate == menu_video_mode_cfg_.refresh_rate;
+					size.width == menu_video_mode_cfg_.width &&
+					size.height == menu_video_mode_cfg_.height;
 			});
+		menu_video_mode_sizes_index_ = (current_size_iter == menu_video_mode_sizes_.cend())
+			? 0
+			: static_cast<int>(current_size_iter - menu_video_mode_sizes_.cbegin());
 
-		if (current_mode_iter != menu_video_mode_sizes_.cend())
-		{
-			menu_video_mode_sizes_index_ = static_cast<int>(current_mode_iter - menu_video_mode_sizes_.cbegin());
-		}
+		// Seeded with the configured rate so it survives if the size has it.
+		menu_video_mode_refresh_rates_.clear();
+		menu_video_mode_refresh_rates_.push_back(menu_video_mode_cfg_.refresh_rate);
+		menu_video_mode_refresh_rates_index_ = 0;
+		menu_video_mode_update_refresh_rates();
 	}
 
 	menu_video_mode_cfg_.aa_degree = menu_video_mode_aa_factor_adjust(menu_video_mode_cfg_.aa_degree);
@@ -5309,6 +5366,10 @@ void video_mode_draw_switch(
 	const auto window_size_string = menu_video_mode_picks_display_mode()
 		? menu_video_mode_size_get_string(window_size)
 		: menu_video_mode_native_size_get_string();
+	const auto refresh_rate_string = menu_video_mode_refresh_rate_get_string(
+		menu_video_mode_picks_display_mode()
+			? menu_video_mode_refresh_rates_[menu_video_mode_refresh_rates_index_]
+			: vid_get_display_refresh_rate());
 
 	const auto& window_mode_string = menu_video_mode_get_window_mode_string(menu_video_mode_cfg_.window_mode);
 
@@ -5352,10 +5413,20 @@ void video_mode_draw_switch(
 					continue;
 
 				case 2:
-					draw_carousel(i, &video_mode_items, video_mode_menu, window_mode_string);
+					draw_carousel(
+						i,
+						&video_mode_items,
+						video_mode_menu,
+						refresh_rate_string
+					);
+
 					continue;
 
 				case 3:
+					draw_carousel(i, &video_mode_items, video_mode_menu, window_mode_string);
+					continue;
+
+				case 4:
 					if (menu_video_mode_cfg_.is_vsync)
 					{
 						++Shape;
@@ -5363,7 +5434,7 @@ void video_mode_draw_switch(
 
 					break;
 
-				case 4:
+				case 5:
 					draw_carousel(
 						i,
 						&video_mode_items,
@@ -5373,7 +5444,7 @@ void video_mode_draw_switch(
 
 					continue;
 
-				case 5:
+				case 6:
 					draw_carousel(
 						i,
 						&video_mode_items,
@@ -5449,6 +5520,40 @@ void video_menu_mode_display_mode_carousel(
 	else if (menu_video_mode_sizes_index_ >= max_index)
 	{
 		menu_video_mode_sizes_index_ = 0;
+	}
+
+	menu_video_mode_update_refresh_rates();
+	menu_video_mode_set_display_mode(menu_video_mode_cfg_);
+	menu_video_mode_update_apply_button();
+
+	video_mode_update_menu();
+	video_mode_draw_switch(static_cast<std::int16_t>(item_index));
+
+	TicDelay(20);
+}
+
+void video_menu_mode_refresh_rate_carousel(
+	int item_index,
+	bool is_left,
+	bool is_right)
+{
+	if (!menu_video_mode_picks_display_mode())
+	{
+		return;
+	}
+
+	const auto max_index = static_cast<int>(menu_video_mode_refresh_rates_.size());
+	const auto delta = (is_left ? 1 : (is_right ? -1 : 0));
+
+	menu_video_mode_refresh_rates_index_ += delta;
+
+	if (menu_video_mode_refresh_rates_index_ < 0)
+	{
+		menu_video_mode_refresh_rates_index_ = max_index - 1;
+	}
+	else if (menu_video_mode_refresh_rates_index_ >= max_index)
+	{
+		menu_video_mode_refresh_rates_index_ = 0;
 	}
 
 	menu_video_mode_set_display_mode(menu_video_mode_cfg_);
@@ -5593,9 +5698,10 @@ void video_menu_mode_routine(
 
 	video_mode_menu[0].carousel_func = video_menu_mode_renderer_carousel;
 	video_mode_menu[1].carousel_func = video_menu_mode_display_mode_carousel;
-	video_mode_menu[2].carousel_func = video_menu_mode_window_mode_carousel;
-	video_mode_menu[4].carousel_func = video_menu_mode_window_aa_type_carousel;
-	video_mode_menu[5].carousel_func = video_menu_mode_window_aa_factor_carousel;
+	video_mode_menu[2].carousel_func = video_menu_mode_refresh_rate_carousel;
+	video_mode_menu[3].carousel_func = video_menu_mode_window_mode_carousel;
+	video_mode_menu[5].carousel_func = video_menu_mode_window_aa_type_carousel;
+	video_mode_menu[6].carousel_func = video_menu_mode_window_aa_factor_carousel;
 
 	do
 	{
@@ -5603,13 +5709,13 @@ void video_menu_mode_routine(
 
 		switch (which)
 		{
-			case 3:
+			case 4:
 				menu_video_mode_cfg_.is_vsync = !menu_video_mode_cfg_.is_vsync;
 				menu_video_mode_update_apply_button();
 				video_mode_update_menu();
 				break;
 
-			case 7:
+			case 8:
 				if (menu_video_mode_cfg_ != menu_video_mode_cfg_saved_)
 				{
 					menu_video_mode_cfg_saved_ = menu_video_mode_cfg_;

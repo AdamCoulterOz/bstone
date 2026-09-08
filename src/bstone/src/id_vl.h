@@ -332,6 +332,10 @@ using VidWindowSizes = std::vector<VidWindowSize>;
 
 const VidWindowSizes& vid_get_window_size_list();
 
+// The display's current refresh rate, for the window modes that do not
+// choose one.
+int vid_get_display_refresh_rate();
+
 
 void VL_RefreshScreen();
 
