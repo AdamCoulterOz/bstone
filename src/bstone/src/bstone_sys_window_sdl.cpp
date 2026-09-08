@@ -265,6 +265,10 @@ DisplayMode WindowSdl::set_exclusive_fullscreen_mode(DisplayMode display_mode)
 	{
 		sdl::fail("SDL_GetDisplayForWindow");
 	}
+	// SDL compares the request against each mode's size in window coordinates
+	// (its header says pixels; its implementation does not), and with
+	// high-density modes included the native mode of a high-density display is
+	// the closest match for its own window-coordinate size.
 	SDL_DisplayMode sdl_display_mode;
 	if (!SDL_GetClosestFullscreenDisplayMode(
 		/* displayID                  */ sdl_display_id,
@@ -287,6 +291,7 @@ DisplayMode WindowSdl::set_exclusive_fullscreen_mode(DisplayMode display_mode)
 	return DisplayMode{
 		.width = sdl_display_mode.w,
 		.height = sdl_display_mode.h,
+		.pixel_density = sdl_display_mode.pixel_density,
 		.refresh_rate = sdl_display_mode.refresh_rate,
 	};
 }
@@ -384,6 +389,10 @@ Uint32 WindowSdl::map_flags(const WindowInitParam& param)
 	{
 		sdl_flags |= SDL_WINDOW_HIDDEN;
 	}
+	// Without this SDL sizes the back buffer to the window and lets the OS
+	// scale it up, so a high-density display never shows the native image.
+	// The window is still sized in window coordinates; only the drawable grows.
+	sdl_flags |= SDL_WINDOW_HIGH_PIXEL_DENSITY;
 	return sdl_flags;
 }
 

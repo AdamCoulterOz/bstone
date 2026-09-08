@@ -106,6 +106,8 @@ struct WindowPosition
 	WindowOffset y;
 };
 
+// In window coordinates, which is what set_size and the display modes use.
+// On a high-density display the drawable is larger; ask get_size_in_pixels.
 struct WindowSize
 {
 	int width;

@@ -166,6 +166,20 @@ try {
 		// via the pixel-size-changed event once shown.
 		window_size = window.get_size_in_pixels();
 	}
+	else
+	{
+		// The size so far is in window coordinates, and a high-density back
+		// buffer holds more pixels than that. Both size queries lag the same
+		// way on a still-hidden window, so their ratio is the density even
+		// while their sizes are stale.
+		const sys::WindowSize size = window.get_size();
+		const sys::WindowSize size_in_pixels = window.get_size_in_pixels();
+		if (size.width > 0 && size.height > 0)
+		{
+			window_size.width = window_size.width * size_in_pixels.width / size.width;
+			window_size.height = window_size.height * size_in_pixels.height / size.height;
+		}
+	}
 	return window_size;
 } BSTONE_END_FUNC_CATCH_ALL_THROW_NESTED
 

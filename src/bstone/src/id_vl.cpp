@@ -700,11 +700,25 @@ int vid_align_dimension(
 void vid_cfg_fix_window_dimension(
 	int& dimension,
 	int min_value,
-	int default_value)
+	int display_value,
+	float pixel_density)
 {
 	if (dimension <= 0)
 	{
-		dimension = default_value;
+		dimension = display_value;
+	}
+
+	// A size beyond the display can only have been saved in pixels, back when
+	// the video menu offered a high-density display's modes that way. Scale it
+	// back to window coordinates, the unit the window is sized in.
+	if (dimension > display_value)
+	{
+		dimension = static_cast<int>(dimension / pixel_density);
+	}
+
+	if (dimension > display_value)
+	{
+		dimension = display_value;
 	}
 
 	if (dimension < min_value)
@@ -720,7 +734,8 @@ void vid_cfg_fix_window_width()
 	vid_cfg_fix_window_dimension(
 		width,
 		vga_ref_width,
-		vid_display_mode_.width);
+		vid_display_mode_.width,
+		vid_display_mode_.pixel_density);
 
 	vid_cfg_set_width(width);
 }
@@ -732,7 +747,8 @@ void vid_cfg_fix_window_height()
 	vid_cfg_fix_window_dimension(
 		height,
 		vga_ref_height_4x3,
-		vid_display_mode_.height);
+		vid_display_mode_.height,
+		vid_display_mode_.pixel_density);
 
 	vid_cfg_set_height(height);
 }
@@ -2373,6 +2389,14 @@ try {
 	}
 	for (const auto& display_mode : display_modes)
 	{
+		// A high-density display lists each mode in pixels as well, and a
+		// window sized to that would overrun the screen. Nothing is lost: the
+		// same physical mode is matched from its window-coordinate entry.
+		if (display_mode.width > vid_display_mode_.width ||
+			display_mode.height > vid_display_mode_.height)
+		{
+			continue;
+		}
 		result.push_back(VidWindowSize{
 			.width = display_mode.width,
 			.height = display_mode.height,
