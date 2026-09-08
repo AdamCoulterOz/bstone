@@ -1288,7 +1288,20 @@ void vid_handle_window_size_changed(int width, int height)
 	{
 		return;
 	}
+	// The configuration logs the window in window coordinates; this is what
+	// is actually drawn, which on a high-density display is larger.
+	vid_log("Drawable: " + vid_to_string(width) + "x" + vid_to_string(height));
 	g_video->handle_window_size_changed(width, height);
+}
+
+void vid_handle_window_resized(int width, int height)
+{
+	if (vid_cfg_get_window_mode() != WindowMode::windowed)
+	{
+		return;
+	}
+	vid_cfg_set_width(width);
+	vid_cfg_set_height(height);
 }
 
 std::string vid_get_window_title_for_renderer(std::string_view renderer_name)
@@ -2389,19 +2402,33 @@ try {
 	}
 	for (const auto& display_mode : display_modes)
 	{
-		// A high-density display lists each mode in pixels as well, and a
-		// window sized to that would overrun the screen. Nothing is lost: the
-		// same physical mode is matched from its window-coordinate entry.
-		if (display_mode.width > vid_display_mode_.width ||
-			display_mode.height > vid_display_mode_.height)
-		{
-			continue;
-		}
-		result.push_back(VidWindowSize{
+		const VidWindowSize mode{
 			.width = display_mode.width,
 			.height = display_mode.height,
 			.refresh_rate = static_cast<int>(display_mode.refresh_rate),
-		});
+			.pixel_density = display_mode.pixel_density,
+		};
+		// A high-density display lists the same physical mode in pixels and in
+		// window coordinates. Shown in pixels they are one entry, and the
+		// denser one is kept: it is the desktop's own mode, so no switch.
+		const auto twin = std::find_if(
+			result.begin(),
+			result.end(),
+			[&mode](const VidWindowSize& other)
+			{
+				return
+					static_cast<int>(other.width * other.pixel_density) == static_cast<int>(mode.width * mode.pixel_density) &&
+					static_cast<int>(other.height * other.pixel_density) == static_cast<int>(mode.height * mode.pixel_density) &&
+					other.refresh_rate == mode.refresh_rate;
+			});
+		if (twin == result.end())
+		{
+			result.push_back(mode);
+		}
+		else if (mode.pixel_density > twin->pixel_density)
+		{
+			*twin = mode;
+		}
 	}
 	return result;
 } BSTONE_END_FUNC_CATCH_ALL_THROW_NESTED

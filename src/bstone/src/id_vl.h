@@ -297,6 +297,11 @@ void vid_initialize_cvars(bstone::CVarMgr& cvar_mgr);
 // SDL3's asynchronous mode change has really been applied.
 void vid_handle_window_size_changed(int width, int height);
 
+// Remembers a size the user gave a windowed window by dragging it, so it
+// comes back at that size. Ignored in the fullscreen modes, whose size is
+// the display's and must not be mistaken for a window size.
+void vid_handle_window_resized(int width, int height);
+
 
 VideoModeCfg vid_cfg_get_video_mode();
 
@@ -313,11 +318,14 @@ using VidRendererTypes = std::vector<bstone::RendererType>;
 const VidRendererTypes& vid_get_available_renderer_types();
 
 
+// Width and height are in window coordinates; the density gives the size in
+// pixels, which is what a display mode is shown as.
 struct VidWindowSize
 {
 	int width;
 	int height;
 	int refresh_rate;
+	float pixel_density = 1.0F;
 }; // VidWindowSize
 
 using VidWindowSizes = std::vector<VidWindowSize>;

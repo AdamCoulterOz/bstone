@@ -73,13 +73,16 @@ enum class WindowEventType
 	keyboard_focus_gained,
 	keyboard_focus_lost,
 	pixel_size_changed,
+	// The size in window coordinates changed, by the user dragging an edge.
+	size_changed,
 };
 
 struct WindowEvent : CommonEvent
 {
 	WindowEventType event_type;
 	unsigned int id;
-	// New size in pixels; set only for `pixel_size_changed`.
+	// New size; in pixels for `pixel_size_changed`, in window coordinates for
+	// `size_changed`. Set only for those two.
 	int width;
 	int height;
 };

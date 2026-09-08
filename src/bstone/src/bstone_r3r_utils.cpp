@@ -132,6 +132,15 @@ try {
 	switch (param.fullscreen_mode)
 	{
 		case sys::WindowFullscreenType::none:
+		{
+			// A window larger than the usable display would hang off its edge,
+			// and a size coming back from a fullscreen mode easily is.
+			const sys::WindowSize usable_size = window.get_display_usable_size();
+			const sys::WindowBorders borders = window.get_borders();
+			display_mode.width = std::min(display_mode.width, usable_size.width - borders.left - borders.right);
+			display_mode.height = std::min(display_mode.height, usable_size.height - borders.top - borders.bottom);
+			display_mode.width = std::max(display_mode.width, window_min_width);
+			display_mode.height = std::max(display_mode.height, window_min_height);
 			window.set_windowed_mode(sys::WindowSize{.width = display_mode.width, .height = display_mode.height});
 			if (param.is_positioned)
 			{
@@ -145,6 +154,7 @@ try {
 			}
 			window_size = sys::WindowSize{.width = display_mode.width, .height = display_mode.height};
 			break;
+		}
 		case sys::WindowFullscreenType::exclusive:
 		{
 			// Size from the chosen mode, not the window: the fullscreen

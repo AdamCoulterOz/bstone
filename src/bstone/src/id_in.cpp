@@ -781,6 +781,10 @@ void in_handle_window(const bstone::sys::WindowEvent& e)
 			vid_handle_window_size_changed(e.width, e.height);
 			break;
 
+		case bstone::sys::WindowEventType::size_changed:
+			vid_handle_window_resized(e.width, e.height);
+			break;
+
 		default: break;
 	}
 

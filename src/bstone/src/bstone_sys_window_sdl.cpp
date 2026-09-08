@@ -48,6 +48,8 @@ public:
 	void sync() override;
 	GlContextUPtr gl_make_context() override;
 	WindowSize get_size_in_pixels() override;
+	WindowSize get_display_usable_size() override;
+	WindowBorders get_borders() override;
 	void gl_swap_buffers() override;
 	RendererUPtr make_renderer(const RendererInitParam& param) override;
 
@@ -339,6 +341,33 @@ WindowSize WindowSdl::get_size_in_pixels()
 	};
 }
 
+WindowSize WindowSdl::get_display_usable_size()
+{
+	const SDL_DisplayID sdl_display_id = SDL_GetDisplayForWindow(sdl_window_);
+	if (sdl_display_id == 0)
+	{
+		sdl::fail("SDL_GetDisplayForWindow");
+	}
+	SDL_Rect sdl_rect;
+	if (!SDL_GetDisplayUsableBounds(sdl_display_id, &sdl_rect))
+	{
+		sdl::fail("SDL_GetDisplayUsableBounds");
+	}
+	return WindowSize{
+		.width = sdl_rect.w,
+		.height = sdl_rect.h,
+	};
+}
+
+WindowBorders WindowSdl::get_borders()
+{
+	// Not every platform reports decorations, and a hidden window may not
+	// have any yet; either way there is nothing to subtract.
+	WindowBorders borders{};
+	SDL_GetWindowBordersSize(sdl_window_, &borders.top, &borders.left, &borders.bottom, &borders.right);
+	return borders;
+}
+
 void WindowSdl::gl_swap_buffers()
 {
 	if (!SDL_GL_SwapWindow(sdl_window_))
@@ -393,6 +422,9 @@ Uint32 WindowSdl::map_flags(const WindowInitParam& param)
 	// scale it up, so a high-density display never shows the native image.
 	// The window is still sized in window coordinates; only the drawable grows.
 	sdl_flags |= SDL_WINDOW_HIGH_PIXEL_DENSITY;
+	// Dragging an edge resizes the drawable with it; the pixel-size event
+	// relays the new size and the window-size event remembers it.
+	sdl_flags |= SDL_WINDOW_RESIZABLE;
 	return sdl_flags;
 }
 

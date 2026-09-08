@@ -114,6 +114,16 @@ struct WindowSize
 	int height;
 };
 
+// Thickness of the decorations around a bordered window, in window
+// coordinates; all zero when the platform cannot say, or there are none.
+struct WindowBorders
+{
+	int top;
+	int left;
+	int bottom;
+	int right;
+};
+
 enum class WindowRoundedCornerType
 {
 	none,
@@ -163,6 +173,10 @@ public:
 	virtual void sync() = 0;
 	virtual GlContextUPtr gl_make_context() = 0;
 	virtual WindowSize get_size_in_pixels() = 0;
+	// The part of the window's display a window may occupy, in window
+	// coordinates: the display less the menu bar, dock, taskbar or panels.
+	virtual WindowSize get_display_usable_size() = 0;
+	virtual WindowBorders get_borders() = 0;
 	virtual void gl_swap_buffers() = 0;
 	virtual RendererUPtr make_renderer(const RendererInitParam& param) = 0;
 

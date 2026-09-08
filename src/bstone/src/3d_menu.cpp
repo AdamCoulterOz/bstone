@@ -5028,6 +5028,13 @@ void menu_video_mode_set_display_mode(
 	video_mode_cfg.refresh_rate = window_size.refresh_rate;
 }
 
+bool menu_video_mode_picks_display_mode();
+
+void menu_video_mode_update_display_mode_row()
+{
+	video_mode_menu[1].active = (menu_video_mode_picks_display_mode() ? AT_ENABLED : AT_DISABLED);
+}
+
 void menu_video_mode_update_apply_button()
 {
 	const auto is_modified = (menu_video_mode_cfg_ != menu_video_mode_cfg_saved_);
@@ -5124,9 +5131,23 @@ std::string menu_video_mode_size_get_string(
 	const VidWindowSize& size)
 {
 	return
-		std::to_string(size.width) + " X " +
-		std::to_string(size.height) + " " +
+		std::to_string(static_cast<int>(size.width * size.pixel_density)) + " X " +
+		std::to_string(static_cast<int>(size.height * size.pixel_density)) + " " +
 		std::to_string(size.refresh_rate) + "HZ";
+}
+
+// Only exclusive fullscreen picks a display mode. The other modes draw at
+// whatever the window gets, so they show that instead of a choice.
+std::string menu_video_mode_native_size_get_string()
+{
+	return
+		"NATIVE " + std::to_string(vid_layout_.window_width) + " X " +
+		std::to_string(vid_layout_.window_height);
+}
+
+bool menu_video_mode_picks_display_mode()
+{
+	return menu_video_mode_cfg_.window_mode == WindowMode::fullscreen;
 }
 
 const std::string& menu_video_mode_aa_type_get_string(
@@ -5233,6 +5254,7 @@ void video_mode_draw_menu()
 	{
 		menu_video_mode_sizes_index_ = 0;
 		menu_video_mode_sizes_ = vid_get_window_size_list();
+		menu_video_mode_update_display_mode_row();
 
 		const auto current_mode_iter = std::find_if(
 			menu_video_mode_sizes_.cbegin(),
@@ -5272,7 +5294,9 @@ void video_mode_draw_switch(
 	const auto& renderer_type_string = menu_video_mode_renderer_type_get_string(renderer_type);
 
 	const auto& window_size = menu_video_mode_sizes_[menu_video_mode_sizes_index_];
-	const auto window_size_string = menu_video_mode_size_get_string(window_size);
+	const auto window_size_string = menu_video_mode_picks_display_mode()
+		? menu_video_mode_size_get_string(window_size)
+		: menu_video_mode_native_size_get_string();
 
 	const auto& window_mode_string = menu_video_mode_get_window_mode_string(menu_video_mode_cfg_.window_mode);
 
@@ -5395,6 +5419,11 @@ void video_menu_mode_display_mode_carousel(
 	bool is_left,
 	bool is_right)
 {
+	if (!menu_video_mode_picks_display_mode())
+	{
+		return;
+	}
+
 	const auto max_index = static_cast<int>(menu_video_mode_sizes_.size());
 
 	const auto delta = (is_left ? 1 : (is_right ? -1 : 0));
@@ -5456,6 +5485,7 @@ void video_menu_mode_window_mode_carousel(int item_index, bool is_left, bool is_
 		}
 	}
 
+	menu_video_mode_update_display_mode_row();
 	menu_video_mode_update_apply_button();
 
 	video_mode_update_menu();

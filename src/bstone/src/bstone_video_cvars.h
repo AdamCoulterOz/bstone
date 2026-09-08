@@ -29,7 +29,9 @@ extern bstone::CVar vid_refresh_rate_cvar;
 constexpr std::string_view vid_window_mode_cvar_windowed = "windowed";
 constexpr std::string_view vid_window_mode_cvar_fullscreen = "fullscreen";
 constexpr std::string_view vid_window_mode_cvar_fake_fullscreen = "fake_fullscreen";
-constexpr std::string_view vid_window_mode_cvar_default = vid_window_mode_cvar_windowed;
+// Borderless at the desktop resolution: native, no display mode switch, and
+// the window manager stays usable, which is what a first run should get.
+constexpr std::string_view vid_window_mode_cvar_default = vid_window_mode_cvar_fake_fullscreen;
 
 extern bstone::CVar vid_window_mode_cvar;
 

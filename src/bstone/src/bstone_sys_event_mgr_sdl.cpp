@@ -459,6 +459,11 @@ bool EventMgrSdl::handle_event(const SDL_WindowEvent& sdl_e, WindowEvent& e)
 		case SDL_EVENT_WINDOW_FOCUS_LOST:
 			e.event_type = WindowEventType::keyboard_focus_lost;
 			break;
+		case SDL_EVENT_WINDOW_RESIZED:
+			e.event_type = WindowEventType::size_changed;
+			e.width = static_cast<int>(sdl_e.data1);
+			e.height = static_cast<int>(sdl_e.data2);
+			break;
 		case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED:
 			// SDL3 mode changes land asynchronously (deferred past show() for
 			// windows created hidden), so the real size arrives here.
@@ -494,6 +499,8 @@ bool EventMgrSdl::handle_event(const SDL_Event& sdl_e, Event& e)
 			return handle_event(sdl_e.wheel, e.mouse_wheel);
 		case SDL_EVENT_WINDOW_FOCUS_GAINED:
 		case SDL_EVENT_WINDOW_FOCUS_LOST:
+		case SDL_EVENT_WINDOW_RESIZED:
+		case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED:
 			return handle_event(sdl_e.window, e.window);
 		case SDL_EVENT_QUIT:
 			// Closing the last window, quitting from the dock or the application
