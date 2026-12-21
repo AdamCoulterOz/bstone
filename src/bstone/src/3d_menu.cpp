@@ -8,6 +8,7 @@ SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <cmath>
 #include <cstring>
+#include <ctime>
 
 #include <algorithm>
 #include <charconv>
@@ -30,6 +31,7 @@ SPDX-License-Identifier: GPL-2.0-or-later
 #include "jm_tp.h"
 
 #include "bstone_exception.h"
+#include "bstone_platform.h"
 #include "bstone_saved_game.h"
 #include "bstone_scope_exit.h"
 #include "bstone_r3r_limits.h"
@@ -258,7 +260,6 @@ void DrawNewEpisode();
 
 void DrawNewGame();
 
-void DrawMouseSens();
 
 void DrawCtlScreen();
 
@@ -307,6 +308,9 @@ void CustomControls(
 	std::int16_t temp1);
 
 void MouseSensitivity(
+	std::int16_t temp1);
+
+void StickSensitivity(
 	std::int16_t temp1);
 
 //
@@ -407,11 +411,11 @@ extern bool refresh_screen;
 //
 // ===========================================================================
 
-CP_iteminfo MainItems = {MENU_X, MENU_Y, 12, MM_NEW_MISSION, 0, 9, {77, 1, 154, 9, 1}};
+CP_iteminfo MainItems = {MENU_X, MENU_Y, 11, MM_NEW_MISSION, 0, 9, {77, 1, 154, 9, 1}};
 CP_iteminfo GopItems = {MENU_X, MENU_Y + 25, 6, 0, 0, 9, {77, 1, 154, 9, 1}};
 CP_iteminfo SndItems = {SM_X, SM_Y, 7, 0, 0, 8, {87, -1, 144, 7, 1}};
 CP_iteminfo LSItems = {LSM_X, LSM_Y, 10, 0, 0, 8, {86, -1, 144, 8, 1}};
-CP_iteminfo CtlItems = {CTL_X, CTL_Y, 3, -1, 0, 9, {87, 1, 174, 9, 1}};
+CP_iteminfo CtlItems = {CTL_X, CTL_Y, 4, -1, 0, 9, {87, 1, 174, 9, 1}};
 CP_iteminfo CusItems = {CST_X, CST_Y + 7, 6, -1, 0, 15, {54, -1, 203, 7, 1}};
 CP_iteminfo NewEitems = {NE_X, NE_Y, 6, 0, 0, 16, {43, -2, 119, 16, 1}};
 CP_iteminfo NewItems = {NM_X, NM_Y, 4, 1, 0, 16, {60, -2, 105, 16, 1}};
@@ -435,7 +439,6 @@ CP_iteminfo switches2_items = {MENU_X, MENU_Y + 30, 5, 0, 0, 9, {87, -1, 132, 7,
 
 CP_itemtype MainMenu[] = {
 	{AT_ENABLED, "NEW MISSION", CP_NewGame, static_cast<std::uint8_t>(COAL_FONT())},
-	{AT_READIT, "ORDERING INFO", CP_OrderingInfo},
 	{AT_READIT, "INSTRUCTIONS", CP_ReadThis},
 	{AT_ENABLED, "STORY", CP_BlakeStoneSaga},
 	{AT_DISABLED, "", nullptr},
@@ -481,6 +484,7 @@ CP_itemtype SndMenu[] =
 CP_itemtype CtlMenu[] = {
 	{AT_DISABLED, "MOUSE ENABLED", 0},
 	{AT_DISABLED, "MOUSE SENSITIVITY", MouseSensitivity},
+	{AT_ENABLED, "STICK SENSITIVITY", StickSensitivity},
 	{AT_ENABLED, "CUSTOMIZE CONTROLS", CustomControls}
 };
 
@@ -1703,14 +1707,17 @@ void HelpPresenter(
 		NewViewSize();
 	}
 
-	// Draw help border
+	// Draw help border (the tvOS LINC bezel provides its own screen frame).
 	//
-	CacheLump(H_TOPWINDOWPIC, H_BOTTOMINFOPIC);
-	VWB_DrawPic(0, 0, H_TOPWINDOWPIC);
-	VWB_DrawPic(0, 8, H_LEFTWINDOWPIC);
-	VWB_DrawPic(312, 8, H_RIGHTWINDOWPIC);
-	VWB_DrawPic(8, 176, H_BOTTOMINFOPIC);
-	UnCacheLump(H_TOPWINDOWPIC, H_BOTTOMINFOPIC);
+	if (!vid_tvos_linc)
+	{
+		CacheLump(H_TOPWINDOWPIC, H_BOTTOMINFOPIC);
+		VWB_DrawPic(0, 0, H_TOPWINDOWPIC);
+		VWB_DrawPic(0, 8, H_LEFTWINDOWPIC);
+		VWB_DrawPic(312, 8, H_RIGHTWINDOWPIC);
+		VWB_DrawPic(8, 176, H_BOTTOMINFOPIC);
+		UnCacheLump(H_TOPWINDOWPIC, H_BOTTOMINFOPIC);
+	}
 
 	// Setup for text presenter
 	//
@@ -1731,6 +1738,20 @@ void HelpPresenter(
 	else
 	{
 		pi.infoline = (char*)"           UP / DN - PAGES            ESC - EXITS";
+	}
+
+	if (vid_tvos_linc)
+	{
+		// tvOS LINC: render the briefing directly on the bezel screen. Rust text,
+		// no fake border. Point bgcolor at the keyed menu-background index so the
+		// presenter's background fills (initial + per-page) go transparent and
+		// overwrite the previous screen so it no longer shows through. An empty
+		// infoline drops the key-hint text but keeps the page number bottom-right.
+		pi.bgcolor = menu_background_color;
+		pi.ltcolor = HIGHLIGHT_TEXT_COLOR;
+		pi.dkcolor = DISABLED_TEXT_COLOR;
+		pi.shcolor = TERM_SHADOW_COLOR;
+		pi.infoline = (char*)"";
 	}
 
 	if (startmusic)
@@ -1781,6 +1802,31 @@ void US_ControlPanel(
 		(assets_info.is_aog_sw_v3_0() || assets_info.is_aog_full_v3_0()) ?
 		0x04 :
 		TERM_BACK_COLOR);
+
+#if BSTONE_TVOS
+	// tvOS: front-end menus get the LINC bezel (the in-game menu keeps the paused
+	// 3D view behind it). The opaque panel-background colour is keyed transparent
+	// so only text / cursor / selection box show over the bezel.
+	const auto linc_active = true; // tvOS: bezel on all menus (front-end + in-game pause)
+
+	if (linc_active)
+	{
+		vid_linc_bg_index = menu_background_color;
+		vid_linc_ingame = ingame; // amber light in-game, green on the front-end
+		TvosLincBegin();
+	}
+
+	const auto linc_guard = bstone::make_scope_exit(
+		[linc_active]()
+		{
+			if (linc_active)
+			{
+				vid_linc_bg_index = 0xFF;
+				vid_linc_ingame = false;
+				TvosLincEnd();
+			}
+		});
+#endif // BSTONE_TVOS
 
 
 	std::int16_t which;
@@ -1867,6 +1913,18 @@ void US_ControlPanel(
 
 		case -1:
 			// on hit ESC on main menu
+#if BSTONE_TVOS
+			// tvOS: Menu/Back closes the pause menu and resumes the game; only the
+			// front-end menu's Escape quits/logs off.
+			if (ingame)
+			{
+				StartGame = 1;
+			}
+			else
+			{
+				CP_Quit();
+			}
+#else
 			if (ingame && !gp_quit_on_escape())
 			{
 				// return to game if quit on escape not enabled
@@ -1876,6 +1934,7 @@ void US_ControlPanel(
 			{
 				CP_Quit();
 			}
+#endif
 			break;
 
 		case MM_LOGOFF:
@@ -2177,6 +2236,16 @@ void CP_NewGame(
 	std::int16_t which;
 	std::int16_t episode = 0;
 
+#if BSTONE_TVOS
+	// tvOS: CHOOSE A MISSION + DIFFICULTY show their image on the bezel's second
+	// screen (open panel); blank it to start.
+	const auto second_guard = bstone::make_scope_exit([]()
+		{ vid_linc_second_active = false; vid_linc_2nd_w = 0; vid_linc_2nd_h = 0; });
+	vid_linc_second_active = true;
+	vid_linc_2nd_begin();
+	vid_linc_2nd_end();
+#endif
+
 	DrawMenuTitle("Difficulty Level");
 	DrawInstructions(IT_STANDARD);
 
@@ -2314,6 +2383,11 @@ const std::int16_t INSTRUCTIONS_Y_POS = 154 + 10;
 void DrawInstructions(
 	inst_type Type)
 {
+#if BSTONE_TVOS
+	// No keyboard on Apple TV: don't draw the key-binding hint line.
+	static_cast<void>(Type);
+	return;
+#endif
 	const char* instr[MAX_INSTRUCTIONS] = {
 		"UP/DN SELECTS - ENTER CHOOSES - ESC EXITS",
 		"PRESS ANY KEY TO CONTINUE",
@@ -2395,12 +2469,36 @@ void DrawNewGame()
 void DrawNewGameDiff(
 	std::int16_t w)
 {
+#if BSTONE_TVOS
+	if (vid_tvos_linc)
+	{
+		const auto chunk = w + C_BABYMODEPIC;
+		vid_linc_2nd_w = pictable[chunk - STARTPICS].width;
+		vid_linc_2nd_h = pictable[chunk - STARTPICS].height;
+		vid_linc_2nd_begin();
+		VWB_DrawPic(0, 0, chunk);
+		vid_linc_2nd_end();
+		return;
+	}
+#endif
 	VWB_DrawPic(192, 77, w + C_BABYMODEPIC);
 }
 
 void DrawEpisodePic(
 	std::int16_t w)
 {
+#if BSTONE_TVOS
+	if (vid_tvos_linc)
+	{
+		const auto chunk = w + C_EPISODE1PIC;
+		vid_linc_2nd_w = pictable[chunk - STARTPICS].width;
+		vid_linc_2nd_h = pictable[chunk - STARTPICS].height;
+		vid_linc_2nd_begin();
+		VWB_DrawPic(0, 0, chunk);
+		vid_linc_2nd_end();
+		return;
+	}
+#endif
 	VWB_DrawPic(176, 72, w + C_EPISODE1PIC);
 }
 
@@ -3312,6 +3410,33 @@ std::int16_t CP_SaveGame(
 			VW_UpdateScreen();
 
 
+#if BSTONE_TVOS
+			// tvOS has no keyboard, and the controller buttons are mapped to
+			// character scancodes (so they can't cleanly drive the edit field).
+			// Default the name to the current local date/time and save directly:
+			// the slot was already chosen and any overwrite confirmed above.
+			{
+				const auto now = std::time(nullptr);
+				const std::tm* const lt = std::localtime(&now);
+
+				if (lt == nullptr ||
+					std::strftime(input, GAME_DESCRIPTION_LEN, "%Y-%m-%d %H:%M", lt) == 0)
+				{
+					std::strcpy(input, "SAVED GAME");
+				}
+
+				SaveGamesAvail[which] = 1;
+				strcpy(&SaveGameNames[which][0], input);
+
+				DrawLSAction(1);
+
+				auto name_path = get_profile_dir() + name;
+				SaveTheGame(name_path, input);
+
+				ShootSnd();
+				exit = 1;
+			}
+#else
 			if (US_LineInput(LSM_X + LSItems.indent + 2, LSM_Y + which * LSItems.y_spacing, input, input, true, GAME_DESCRIPTION_LEN, LSM_W - LSItems.indent - 10))
 			{
 				SaveGamesAvail[which] = 1;
@@ -3339,6 +3464,7 @@ std::int16_t CP_SaveGame(
 				menu_play_esc_pressed_sound();
 				continue;
 			}
+#endif
 
 			fontnumber = 1;
 			break;
@@ -3365,6 +3491,7 @@ void CP_Control(
 	{
 		MOUSEENABLE,
 		MOUSESENS,
+		STICKSENS,
 		CUSTOMIZE,
 	};
 
@@ -3389,6 +3516,7 @@ void CP_Control(
 			break;
 
 		case MOUSESENS:
+		case STICKSENS:
 		case CUSTOMIZE:
 			DrawCtlScreen();
 			MenuFadeIn();
@@ -3400,40 +3528,69 @@ void CP_Control(
 	MenuFadeOut();
 }
 
-void DrawMousePos()
+// A left/right sensitivity slider shared by the mouse and analogue-stick menus.
+struct SensitivitySliderDef
+{
+	const char* title;
+	const char* low_label;
+	const char* high_label;
+	int min_value;
+	int max_value;
+	int step;
+	bool show_percent; // draw the current value as "N%" above the bar
+	bool auto_repeat;  // true: hold to repeat (~150ms); false: one step per key press
+	int (*get)();
+	void (*set)(int);
+};
+
+void DrawSensitivityThumb(const SensitivitySliderDef& def)
 {
 	const int thumb_width = 16;
 	const int track_width = 160;
 	const int slide_width = track_width - thumb_width;
-	const int max_mouse_delta = max_mouse_sensitivity - min_mouse_sensitivity;
+	const int value_delta = def.max_value - def.min_value;
+
+	if (def.show_percent)
+	{
+		// Current percentage, centred above the bar. Clear its row first so a
+		// shrinking number doesn't leave a ghost.
+		VWB_Bar(74, 76, track_width, 11, menu_background_color);
+
+		const auto text = std::to_string(def.get()) + "%";
+		const auto old_font = fontnumber;
+		fontnumber = 2;
+		SETFONTCOLOR(HIGHLIGHT_TEXT_COLOR, TERM_BACK_COLOR);
+
+		int w;
+		int h;
+		USL_MeasureString(text.c_str(), &w, &h);
+		PrintX = static_cast<std::int16_t>(74 + ((track_width - w) / 2));
+		PrintY = 78;
+		US_Print(text.c_str());
+
+		fontnumber = old_font;
+	}
+
+	VWB_Bar(74, 92, track_width, 8, HIGHLIGHT_BOX_COLOR);
+
+	DrawOutline(73, 91, track_width + 1, 9, ENABLED_TEXT_COLOR, ENABLED_TEXT_COLOR);
 
 	VWB_Bar(
-		74,
-		92,
-		track_width,
-		8,
-		HIGHLIGHT_BOX_COLOR);
-
-	DrawOutline(
-		73,
-		91,
-		track_width + 1,
-		9,
-		ENABLED_TEXT_COLOR,
-		ENABLED_TEXT_COLOR);
-
-	VWB_Bar(
-		74 + ((slide_width * in_get_mouse_sensitivity()) / max_mouse_delta),
+		74 + ((slide_width * (def.get() - def.min_value)) / value_delta),
 		92,
 		thumb_width,
 		8,
 		HIGHLIGHT_TEXT_COLOR);
 }
 
-void DrawMouseSens()
+void DrawSensitivityScreen(const SensitivitySliderDef& def)
 {
 	ClearMScreen();
+<<<<<<< ours
 	DrawMenuTitle("MOUSE SENSITIVITY");
+=======
+	DrawMenuTitle(def.title);
+>>>>>>> theirs
 	DrawInstructions(IT_MOUSE_SEN);
 
 	fontnumber = 4;
@@ -3441,68 +3598,64 @@ void DrawMouseSens()
 	SETFONTCOLOR(HIGHLIGHT_TEXT_COLOR, TERM_BACK_COLOR);
 	PrintX = 36;
 	PrintY = 91;
-	US_Print("SLOW");
+	US_Print(def.low_label);
 	PrintX = 242;
-	US_Print("FAST");
+	US_Print(def.high_label);
 
-	DrawMousePos();
+	DrawSensitivityThumb(def);
 
 	VW_UpdateScreen();
 	MenuFadeIn();
 }
 
-void MouseSensitivity(
-	std::int16_t)
+void RunSensitivitySlider(const SensitivitySliderDef& def)
 {
 	ControlInfo ci;
 	std::int16_t exit = 0;
 
-	const auto oldMA = in_get_mouse_sensitivity();
+	const auto old_value = def.get();
 
-	DrawMouseSens();
+	DrawSensitivityScreen(def);
 	do
 	{
 		ReadAnyControl(&ci);
-		switch (ci.dir)
+
+		const auto is_down = (ci.dir == dir_North || ci.dir == dir_West);
+		const auto is_up = (ci.dir == dir_South || ci.dir == dir_East);
+		auto changed = false;
+
+		if (is_down && def.get() > def.min_value)
 		{
-		case dir_North:
-		case dir_West:
-			if (in_get_mouse_sensitivity() > 0)
-			{
-				in_set_mouse_sensitivity(in_get_mouse_sensitivity() - 1);
-				DrawMousePos();
-				VW_UpdateScreen();
-				menu_play_move_gun_1_sound();
+			def.set(def.get() - def.step);
+			changed = true;
+		}
+		else if (is_up && def.get() < def.max_value)
+		{
+			def.set(def.get() + def.step);
+			changed = true;
+		}
 
-				while (Keyboard[ScanCode::sc_left_arrow])
+		if (changed)
+		{
+			DrawSensitivityThumb(def);
+			VW_UpdateScreen();
+			menu_play_move_gun_1_sound();
+
+			if (def.auto_repeat)
+			{
+				TicDelay(10); // one step per press; while held, repeat ~150ms (10 tics @ 70Hz)
+			}
+			else
+			{
+				const auto held = is_down ? ScanCode::sc_left_arrow : ScanCode::sc_right_arrow;
+
+				while (Keyboard[held])
 				{
 					in_handle_events();
 				}
 
 				WaitKeyUp();
 			}
-			break;
-
-		case dir_South:
-		case dir_East:
-			if (in_get_mouse_sensitivity() < max_mouse_sensitivity)
-			{
-				in_set_mouse_sensitivity(in_get_mouse_sensitivity() + 1);
-				DrawMousePos();
-				VW_UpdateScreen();
-				menu_play_move_gun_1_sound();
-
-				while (Keyboard[ScanCode::sc_right_arrow])
-				{
-					in_handle_events();
-				}
-
-				WaitKeyUp();
-			}
-			break;
-
-		default:
-			break;
 		}
 
 		if (ci.button0 || Keyboard[ScanCode::sc_space] || Keyboard[ScanCode::sc_return])
@@ -3518,7 +3671,7 @@ void MouseSensitivity(
 
 	if (exit == 2)
 	{
-		in_set_mouse_sensitivity(oldMA);
+		def.set(old_value);
 		menu_play_esc_pressed_sound();
 	}
 	else
@@ -3528,6 +3681,50 @@ void MouseSensitivity(
 
 	WaitKeyUp();
 	MenuFadeOut();
+}
+
+void MouseSensitivity(
+	std::int16_t)
+{
+	const SensitivitySliderDef def
+	{
+#ifdef __vita__
+		"JOYSTICK SENSITIVITY",
+#else
+		"MOUSE SENSITIVITY",
+#endif
+		"SLOW",
+		"FAST",
+		min_mouse_sensitivity,
+		max_mouse_sensitivity,
+		1,
+		false,
+		false,
+		[]() { return in_get_mouse_sensitivity(); },
+		[](int v) { in_set_mouse_sensitivity(v); },
+	};
+
+	RunSensitivitySlider(def);
+}
+
+void StickSensitivity(
+	std::int16_t)
+{
+	const SensitivitySliderDef def
+	{
+		"STICK SENSITIVITY",
+		"LOW",
+		"HIGH",
+		min_stick_sensitivity,
+		max_stick_sensitivity,
+		5,
+		true,
+		true,
+		[]() { return in_get_stick_sensitivity(); },
+		[](int v) { in_set_stick_sensitivity(v); },
+	};
+
+	RunSensitivitySlider(def);
 }
 
 // --------------------------------------------------------------------------
@@ -6747,7 +6944,7 @@ void MenuFadeOut()
 
 void MenuFadeIn()
 {
-	VL_FadeIn(0, 255, vgapal, 10);
+	VL_FadeIn(0, 255, vid_tvos_linc ? vgapal_rust : vgapal, 10);
 }
 
 void menu_enable_all_episodes()

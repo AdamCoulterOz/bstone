@@ -34,6 +34,22 @@ option(BSTONE_NO_ASSERT "Disable assertion." OFF)
 option(BSTONE_VULKAN_COMPILE_SHADERS "Compile Vulkan shaders before each build. Requires Vulkan SDK or 'glslangValidator' application available in the PATH environment variable. Useful for development." OFF)
 option(BSTONE_VULKAN_COMPILE_SHADERS_DEBUG_BUILD "Compile Vulkan shaders with debug information and without link time optimization." OFF)
 
+<<<<<<< ours
+=======
+# SDL2W
+#
+set(BSTONE_SDL_COMPONENTS "")
+
+if (NOT BSTONE_INTERNAL_SDL2)
+	if (BSTONE_USE_STATIC_LINKING)
+		set(BSTONE_SDL_COMPONENTS "${BSTONE_SDL_COMPONENTS};static")
+	endif ()
+
+	# 2.0.14 for SDL_OpenURL (the sys layer's open_url is built on it).
+	find_package(SDL2W 2.0.14 REQUIRED COMPONENTS ${BSTONE_SDL_COMPONENTS})
+endif ()
+
+>>>>>>> theirs
 # Threads
 #
 set(THREADS_PREFER_PTHREAD_FLAG "TRUE")
@@ -158,11 +174,15 @@ if(BSTONE_VULKAN_COMPILE_SHADERS)
 	add_dependencies(bstone bstone_vulkan_compile_shaders)
 endif()
 
-add_custom_command(
-	TARGET bstone POST_BUILD
-	COMMAND $<$<CONFIG:RELEASE>:${CMAKE_STRIP}> $<$<CONFIG:RELEASE>:$<TARGET_FILE:bstone>>
-	VERBATIM
-)
+# The Apple/Xcode toolchain strips during its own packaging; the manual strip
+# below mishandles app bundles, so skip it on Apple platforms.
+if (NOT APPLE)
+	add_custom_command(
+		TARGET bstone POST_BUILD
+		COMMAND $<$<CONFIG:RELEASE>:${CMAKE_STRIP}> $<$<CONFIG:RELEASE>:$<TARGET_FILE:bstone>>
+		VERBATIM
+	)
+endif ()
 
 if (BSTONE_TRIM_FILE_PATHS_IN_EXE)
 	add_dependencies(bstone bstone_ltrimcs)
@@ -205,6 +225,97 @@ if (WIN32)
 	set_target_properties(bstone PROPERTIES
 		WIN32_EXECUTABLE TRUE
 	)
+endif ()
+
+#
+# Apple tvOS application bundle.
+#
+if (CMAKE_SYSTEM_NAME STREQUAL "tvOS")
+	set(BSTONE_TVOS_BUNDLE_ID "org.bibendovsky.bstone"
+		CACHE STRING "tvOS application bundle identifier.")
+	set(BSTONE_TVOS_DEVELOPMENT_TEAM ""
+		CACHE STRING "Apple Developer Team ID for code signing (or set it in Xcode).")
+
+	set(BSTONE_TVOS_BUNDLE_SHORT_VERSION "${PROJECT_VERSION}")
+	set(BSTONE_TVOS_BUNDLE_VERSION "${PROJECT_VERSION}")
+
+	configure_file(
+		"${PROJECT_SOURCE_DIR}/src/resources/tvos/Info.plist.in"
+		"${PROJECT_BINARY_DIR}/src/resources/tvos/Info.plist"
+		@ONLY
+	)
+
+	set_target_properties(bstone PROPERTIES
+		MACOSX_BUNDLE TRUE
+		MACOSX_BUNDLE_INFO_PLIST "${PROJECT_BINARY_DIR}/src/resources/tvos/Info.plist"
+		XCODE_ATTRIBUTE_PRODUCT_BUNDLE_IDENTIFIER "${BSTONE_TVOS_BUNDLE_ID}"
+		XCODE_ATTRIBUTE_TARGETED_DEVICE_FAMILY "3"
+		XCODE_ATTRIBUTE_DEVELOPMENT_TEAM "${BSTONE_TVOS_DEVELOPMENT_TEAM}"
+		XCODE_ATTRIBUTE_CODE_SIGN_STYLE "Automatic"
+		XCODE_ATTRIBUTE_ENABLE_BITCODE "NO"
+		XCODE_ATTRIBUTE_CODE_SIGN_ENTITLEMENTS "${PROJECT_SOURCE_DIR}/src/resources/tvos/bstone.entitlements"
+	)
+
+	# iCloud Key-Value Store saved-game persistence (Objective-C++ with ARC).
+	target_sources(bstone PRIVATE
+		src/bstone_icloud.h
+		src/bstone_icloud_tvos.mm)
+	set_source_files_properties(src/bstone_icloud_tvos.mm PROPERTIES
+		COMPILE_FLAGS "-fobjc-arc")
+	source_group("bstone/sys/tvos" FILES src/bstone_icloud.h src/bstone_icloud_tvos.mm)
+
+	# tvOS UIScene life-cycle adoption (required on tvOS 27). Objective-C++ with ARC.
+	target_sources(bstone PRIVATE
+		src/bstone_tvos_scene_delegate.mm)
+	set_source_files_properties(src/bstone_tvos_scene_delegate.mm PROPERTIES
+		COMPILE_FLAGS "-fobjc-arc")
+	source_group("bstone/sys/tvos" FILES src/bstone_tvos_scene_delegate.mm)
+
+	# App icon + Top Shelf brand assets (parallax layered icon). Xcode runs actool
+	# on the .xcassets and ASSETCATALOG_COMPILER_APPICON_NAME picks the brand asset.
+	set(BSTONE_TVOS_ASSETS "${PROJECT_SOURCE_DIR}/src/resources/tvos/Assets.xcassets")
+	if (EXISTS "${BSTONE_TVOS_ASSETS}")
+		target_sources(bstone PRIVATE "${BSTONE_TVOS_ASSETS}")
+		set_source_files_properties("${BSTONE_TVOS_ASSETS}" PROPERTIES
+			MACOSX_PACKAGE_LOCATION Resources)
+		set_target_properties(bstone PROPERTIES
+			XCODE_ATTRIBUTE_ASSETCATALOG_COMPILER_APPICON_NAME "App Icon & Top Shelf Image")
+		source_group("resources/tvos" FILES "${BSTONE_TVOS_ASSETS}")
+		message(STATUS "[bstone] tvOS: bundling app icon / Top Shelf asset catalog")
+	endif ()
+
+	# Bundle the game data (*.BS1 / *.BS6 / *.VSI) placed in <repo>/data/ into the
+	# app's resources, where SDL_GetBasePath() resolves at runtime (see the tvOS
+	# branch of InitDestPath in 3d_main.cpp). Run ./fetch-data.sh to populate it
+	# with the free Aliens of Gold shareware data.
+	file(GLOB BSTONE_TVOS_DATA_FILES
+		"${CMAKE_SOURCE_DIR}/data/*.BS1"
+		"${CMAKE_SOURCE_DIR}/data/*.BS6"
+		"${CMAKE_SOURCE_DIR}/data/*.VSI")
+
+	if (BSTONE_TVOS_DATA_FILES)
+		target_sources(bstone PRIVATE ${BSTONE_TVOS_DATA_FILES})
+		set_source_files_properties(${BSTONE_TVOS_DATA_FILES} PROPERTIES
+			MACOSX_PACKAGE_LOCATION Resources)
+		source_group("data" FILES ${BSTONE_TVOS_DATA_FILES})
+		list(LENGTH BSTONE_TVOS_DATA_FILES BSTONE_TVOS_DATA_COUNT)
+		message(STATUS "[bstone] tvOS: bundling ${BSTONE_TVOS_DATA_COUNT} game data file(s) from ${CMAKE_SOURCE_DIR}/data/")
+	else ()
+		message(WARNING "[bstone] tvOS: no game data in ${CMAKE_SOURCE_DIR}/data/ — the app will build but show \"Content not found\". Run ./fetch-data.sh.")
+	endif ()
+
+	# Custom full-screen 16:9 splash PNGs (title.png, etc.) bundled flat into
+	# Resources, where data_dir_ + "<name>.png" resolves at runtime (see
+	# TryShowCustomSplash in 3d_main.cpp). Absent files fall back to the original pic.
+	file(GLOB BSTONE_TVOS_SPLASH_FILES "${PROJECT_SOURCE_DIR}/src/resources/tvos/splash/*.png")
+	if (BSTONE_TVOS_SPLASH_FILES)
+		target_sources(bstone PRIVATE ${BSTONE_TVOS_SPLASH_FILES})
+		set_source_files_properties(${BSTONE_TVOS_SPLASH_FILES} PROPERTIES
+			MACOSX_PACKAGE_LOCATION Resources)
+		source_group("resources/tvos/splash" FILES ${BSTONE_TVOS_SPLASH_FILES})
+		list(LENGTH BSTONE_TVOS_SPLASH_FILES BSTONE_TVOS_SPLASH_COUNT)
+		message(STATUS "[bstone] tvOS: bundling ${BSTONE_TVOS_SPLASH_COUNT} custom splash PNG(s)")
+	endif ()
 endif ()
 
 #
@@ -441,6 +552,10 @@ set(BSTONE_LIB_MISC_SOURCES
 	src/bstone_win32_wstring.h
 	src/bstone_process_sdl.cpp
 	src/bstone_process.h
+<<<<<<< ours
+=======
+	src/bstone_process.cpp
+>>>>>>> theirs
 )
 
 target_sources(bstone PRIVATE ${BSTONE_LIB_MISC_SOURCES})
@@ -913,6 +1028,8 @@ set(BSTONE_BSTONE_SOURCES
 	src/bstone_game_source.h
 	src/bstone_globals.cpp
 	src/bstone_globals.h
+	src/bstone_rumble.cpp
+	src/bstone_rumble.h
 	src/bstone_gog_content_path.cpp
 	src/bstone_launcher_icon.cpp
 	src/bstone_launcher_icon.h
@@ -992,6 +1109,7 @@ endif ()
 #
 install(TARGETS bstone
 	RUNTIME DESTINATION "."
+	BUNDLE DESTINATION "."
 )
 
 install(FILES ../../CHANGELOG.md

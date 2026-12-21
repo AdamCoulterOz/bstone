@@ -84,6 +84,7 @@ target_sources(bstone_tests
 		../../../bstone/src/bstone_win32_advapi32_symbols.cpp
 		../../../bstone/src/bstone_win32_advapi32_symbols.h
 		../../../bstone/src/bstone_four_cc.h
+<<<<<<< ours
 		../../../bstone/src/bstone_r3r_limits.h
 		../../../bstone/src/bstone_r3r_sample_count.h
 		../../../bstone/src/bstone_win32_os_version.cpp
@@ -134,6 +135,14 @@ target_sources(bstone_tests
 		../../../bstone/src/bstone_r3r.h
 		../../../bstone/src/jm_lzh.cpp
 		../../../bstone/src/jm_lzh.h
+=======
+		../../../bstone/src/bstone_uuid.cpp
+		../../../bstone/src/bstone_uuid_unix.cpp
+		../../../bstone/src/bstone_uuid_win32.cpp
+		../../../bstone/src/bstone_uuid.h
+		../../../bstone/src/bstone_win32_unique_resources.cpp
+		../../../bstone/src/bstone_win32_unique_resources.h
+>>>>>>> theirs
 	PRIVATE
 		src/bstone_tests_ascii.cpp
 		src/bstone_tests_char_conv.cpp
@@ -155,6 +164,7 @@ target_sources(bstone_tests
 		src/bstone_tests_crc32.cpp
 		src/bstone_tests_win32_registry_key.cpp
 		src/bstone_tests_four_cc.cpp
+<<<<<<< ours
 		src/bstone_tests_steam_manifest.cpp
 		src/bstone_tests_vdf.cpp
 		src/bstone_tests_zip_archive_file.cpp
@@ -165,6 +175,9 @@ target_sources(bstone_tests
 		src/bstone_tests_r3r.cpp
 		src/bstone_tests_r3r_sample_count.cpp
 		src/bstone_tests_jm_lzh.cpp
+=======
+		src/bstone_tests_uuid.cpp
+>>>>>>> theirs
 	PRIVATE
 		src/bstone_tester.cpp
 		src/bstone_tester.h

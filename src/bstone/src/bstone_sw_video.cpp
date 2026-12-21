@@ -59,9 +59,17 @@ public:
 	void fade_out(int start, int end, int red, int green, int blue, int steps) override;
 	void fade_in(int start, int end, const std::uint8_t* palette, int steps) override;
 
+<<<<<<< ours
 	void apply_brightness() override;
 	void apply_contrast() override;
 	void apply_saturation() override;
+=======
+	void present_fullscreen_rgba(
+		const bstone::Rgba8* src, int width, int height, int fade_ticks) override;
+	void fade_out_fullscreen(int fade_ticks) override;
+	void set_linc_layer(int layer, const bstone::Rgba8* src, int width, int height) override;
+	void set_linc_true_palette(const std::uint8_t* vga_palette) override;
+>>>>>>> theirs
 
 	// HW
 	//
@@ -128,6 +136,7 @@ private:
 	void uninitialize_textures();
 	void initialize_textures();
 	void initialize_palette();
+<<<<<<< ours
 	void calculate_dimensions(int window_width, int window_height);
 	void apply_window_size(sys::WindowSize window_size);
 	void uninitialize_vga_buffer();
@@ -138,6 +147,13 @@ private:
 	void update_palette_entry_from_vga(int entry_index);
 	void update_palette_from_vga();
 	void initialize_brightness_contrast_saturation();
+=======
+	void calculate_dimensions();
+	void uninitialize_vga_buffer() noexcept;
+	void update_palette_from_vga(int offset, int count);
+	void upload_rgba8(sys::Texture& texture, const bstone::Rgba8* src, int width, int height);
+	void fade_fullscreen(int fade_ticks, bool fade_in);
+>>>>>>> theirs
 
 private:
 	sys::WindowMgr& window_mgr_;
@@ -147,6 +163,7 @@ private:
 	std::string_view renderer_name_{};
 	sys::TextureUPtr screen_texture_{};
 	sys::TextureUPtr ui_texture_{};
+	sys::TextureUPtr fullscreen_texture_{};
 	VgaBuffer sw_vga_buffer_{};
 	VgaPalette vga_palette_{};
 	SdlPalette palette_{};
@@ -166,10 +183,21 @@ private:
 	std::array<sys::FRect, 4> filler_hud_rects_{};
 	sys::FRect screen_dst_rect_{};
 	sys::Color filler_color_{};
+<<<<<<< ours
 	float brightness_factor_ = 1.0F;
 	float contrast_factor_ = 1.0F;
 	float saturation_factor_ = 1.0F;
 	bool should_adjust_color_{};
+=======
+	// tvOS LINC bezel: a full-screen RGBA background image + the screen-cutout
+	// rectangle the UI (menu / high-scores / credits) is letterboxed into.
+	std::array<sys::TextureUPtr, vid_linc_layer_count> linc_layers_{}; // tvOS: bezel skins + lights
+	sys::TextureUPtr ui_2nd_texture_{}; // tvOS: the second-screen image
+	SdlPalette linc_true_palette_{};    // tvOS: original (non-rust) palette for the 2nd screen
+	sys::Rectangle ui_linc_dst_rect_{};
+	sys::Rectangle ui_linc_2nd_dst_rect_{};
+	int linc_blink_{}; // tvOS: context-light pulse counter
+>>>>>>> theirs
 
 
 	// HW
@@ -317,14 +345,23 @@ try {
 			for (auto x = decltype(vga_ref_width){}; x < vga_ref_width; ++x)
 			{
 				const auto src_offset = src_line_offset + x;
-				auto dst_color = palette_[vid_ui_buffer_[src_offset]];
+				const auto src_index = vid_ui_buffer_[src_offset];
+				auto dst_color = palette_[src_index];
 
-				if (vid_is_hud)
+				if (vid_is_hud || vid_tvos_linc)
 				{
 					if (!vid_mask_buffer_[src_offset])
 					{
 						dst_color &= alpha_0_mask;
 					}
+				}
+
+				// tvOS LINC: the menu's opaque panel-background index is drawn
+				// transparent so only text / cursor / selection box show over
+				// the bezel art.
+				if (vid_tvos_linc && src_index == vid_linc_bg_index)
+				{
+					dst_color &= alpha_0_mask;
 				}
 
 				dst_line[x] = dst_color;
@@ -340,6 +377,21 @@ try {
 	renderer_->set_draw_color(opaque_black);
 	renderer_->clear();
 
+	// tvOS: draw the single static LINC bezel underneath the UI. Both screens (the
+	// main text screen + the smaller second screen) are part of the bezel art; the
+	// second screen shows the new-mission image when there is one, else its own black.
+	//
+	if (vid_tvos_linc)
+	{
+		auto& bezel = linc_layers_[vid_linc_bezel];
+
+		if (bezel != nullptr)
+		{
+			bezel->set_blend_mode(sys::TextureBlendMode::none);
+			copy_texture_to_rendering_target(*bezel, nullptr, nullptr);
+		}
+	}
+
 	// Copy HUD+3D stuff
 	//
 	if (vid_is_hud)
@@ -349,7 +401,7 @@ try {
 
 	// Copy 2D stuff
 	//
-	if (vid_is_hud)
+	if (vid_is_hud || vid_tvos_linc)
 	{
 		enable_texture_blending(*ui_texture_, true);
 	}
@@ -361,8 +413,11 @@ try {
 	const auto is_middle_wide = (vid_is_hud && is_widescreen) || (!vid_is_hud && is_stretched);
 	const auto is_bottom_wide = is_stretched;
 
-	if (false)
-	{}
+	if (vid_tvos_linc)
+	{
+		// tvOS: letterbox the entire UI into the LINC screen cutout.
+		copy_texture_to_rendering_target(*ui_texture_, nullptr, &ui_linc_dst_rect_);
+	}
 	else if (is_top_wide && is_middle_wide && is_bottom_wide)
 	{
 		copy_texture_to_rendering_target(*ui_texture_, nullptr, &ui_wide_dst_rect_);
@@ -382,14 +437,103 @@ try {
 		copy_texture_to_rendering_target(*ui_texture_, &ui_bottom_src_rect_, &dst_bottom_rect);
 	}
 
-	if (vid_is_hud)
+	if (vid_is_hud || vid_tvos_linc)
 	{
 		enable_texture_blending(*ui_texture_, false);
 	}
 
-	// Use filler if necessary
+	// tvOS: the second-screen image (the new-mission flow redirects its episode /
+	// difficulty / target-base graphic into vid_linc_2nd_buffer_), drawn into the
+	// bezel's revealed second screen.
+	if (vid_tvos_linc && vid_linc_second_active && vid_linc_2nd_w > 0 && vid_linc_2nd_h > 0)
+	{
+		if (ui_2nd_texture_ == nullptr)
+		{
+			auto p = sys::TextureInitParam{};
+			p.pixel_format = sys::PixelFormat::b8g8r8a8;
+			p.access = sys::TextureAccess::streaming;
+			p.width = vga_ref_width;
+			p.height = vga_ref_height;
+			ui_2nd_texture_ = renderer_->make_texture(p);
+		}
+
+		// A routed pic larger than the 320x200 second-screen buffer/texture is only
+		// possible with modified data; clamp so the copy can't read past the buffer
+		// or write past the texture.
+		const auto linc_2nd_w = vid_linc_2nd_w < vga_ref_width ? vid_linc_2nd_w : vga_ref_width;
+		const auto linc_2nd_h = vid_linc_2nd_h < vga_ref_height ? vid_linc_2nd_h : vga_ref_height;
+
+		{
+			const auto lock = ui_2nd_texture_->make_lock();
+			const auto dst = lock->get_pixels<std::uint32_t*>();
+			const auto pitch = lock->get_pitch() / 4;
+
+			// Render through the LIVE palette (palette_) so palette-cycled lights on
+			// the briefing target base actually blink (CycleColors cycles 0xF0-0xFE).
+			// Only the rust-remapped menu ramp (0x50-0x5F) is pinned to its true
+			// colours, so the images themselves are never rust-tinted.
+			for (auto y = 0; y < linc_2nd_h; ++y)
+			{
+				auto line = &dst[y * pitch];
+				const auto src = y * vga_ref_width;
+
+				for (auto x = 0; x < linc_2nd_w; ++x)
+				{
+					const auto idx = vid_linc_2nd_buffer_[src + x];
+					const auto color = (idx >= 0x50 && idx <= 0x5F)
+						? linc_true_palette_[idx]
+						: palette_[idx];
+					line[x] = color | 0xFF000000U;
+				}
+			}
+		}
+
+		// Blow the image's bounds up to fill the whole second screen.
+		const auto src_rect = sys::Rectangle{0, 0, linc_2nd_w, linc_2nd_h};
+		ui_2nd_texture_->set_blend_mode(sys::TextureBlendMode::none);
+		copy_texture_to_rendering_target(*ui_2nd_texture_, &src_rect, &ui_linc_2nd_dst_rect_);
+	}
+
+	// tvOS: a context light glows over the bezel — red during a briefing, amber on
+	// the in-game pause menu, green on the front-end. All three share the same
+	// subtle breathing pulse. Each light is its own overlay (transparent except
+	// the lit light).
+	if (vid_tvos_linc)
+	{
+		// Subtle breathing pulse, shared by every context light: ease alpha
+		// 0 -> full -> 0 (smoothstep).
+		linc_blink_ += 1;
+		const auto period = 160; // frames per full cycle (~2.3 s); larger = slower
+		const auto half = period / 2;
+		const auto t = linc_blink_ % period;
+		const auto tri = static_cast<double>(t < half ? t : (period - t)) / half;
+		const auto eased = tri * tri * (3.0 - (2.0 * tri));
+		const auto alpha = static_cast<std::uint8_t>(eased * 255.0);
+
+		auto light_index = vid_linc_light_green;
+
+		if (vid_linc_briefing)
+		{
+			light_index = vid_linc_light_red;
+		}
+		else if (vid_linc_ingame)
+		{
+			light_index = vid_linc_light_amber;
+		}
+
+		auto& light = linc_layers_[light_index];
+
+		if (light != nullptr)
+		{
+			light->set_blend_mode(sys::TextureBlendMode::blend);
+			light->set_alpha_mod(alpha);
+			copy_texture_to_rendering_target(*light, nullptr, nullptr);
+		}
+	}
+
+	// Use filler if necessary (the tvOS LINC bezel already covers the screen).
 	//
-	if (!vid_cfg_is_ui_stretched())
+	if (!vid_cfg_is_ui_stretched() && !vid_tvos_linc)
 	{
 		const auto is_hud = vid_is_hud;
 
@@ -628,6 +772,7 @@ try {
 	screenfaded = false;
 } BSTONE_END_FUNC_CATCH_ALL_THROW_NESTED
 
+<<<<<<< ours
 void SwVideo::apply_brightness()
 {
 	brightness_factor_ = vid_cfg_get_brightness();
@@ -649,6 +794,147 @@ void SwVideo::apply_saturation()
 	update_palette_from_vga();
 }
 
+=======
+void SwVideo::set_linc_true_palette(const std::uint8_t* vga_palette)
+try {
+	if (vga_palette == nullptr)
+	{
+		return;
+	}
+
+	for (auto i = 0; i < 256; ++i)
+	{
+		const auto r = (255 * vga_palette[(i * 3) + 0]) / 63;
+		const auto g = (255 * vga_palette[(i * 3) + 1]) / 63;
+		const auto b = (255 * vga_palette[(i * 3) + 2]) / 63;
+
+		linc_true_palette_[i] =
+			0xFF000000U |
+			(static_cast<std::uint32_t>(r) << 16) |
+			(static_cast<std::uint32_t>(g) << 8) |
+			static_cast<std::uint32_t>(b);
+	}
+} BSTONE_END_FUNC_CATCH_ALL_THROW_NESTED
+
+void SwVideo::upload_rgba8(sys::Texture& texture, const bstone::Rgba8* src, int width, int height)
+{
+	const auto texture_lock = texture.make_lock();
+	const auto dst_pixels = texture_lock->get_pixels<std::uint32_t*>();
+	const auto dst_pitch = texture_lock->get_pitch() / 4;
+
+	// RGBA8 -> BGRA32 word (a<<24)|(r<<16)|(g<<8)|b, matching PixelFormat::b8g8r8a8.
+	for (auto y = 0; y < height; ++y)
+	{
+		auto dst_line = &dst_pixels[y * dst_pitch];
+		const auto src_line = &src[y * width];
+
+		for (auto x = 0; x < width; ++x)
+		{
+			const auto& p = src_line[x];
+
+			dst_line[x] =
+				(static_cast<std::uint32_t>(p.a_) << 24) |
+				(static_cast<std::uint32_t>(p.r_) << 16) |
+				(static_cast<std::uint32_t>(p.g_) << 8) |
+				static_cast<std::uint32_t>(p.b_);
+		}
+	}
+}
+
+void SwVideo::fade_fullscreen(int fade_ticks, bool fade_in)
+{
+	const auto steps = (fade_ticks > 0 && !gp_no_fade_in_or_out()) ? fade_ticks : 0;
+
+	fullscreen_texture_->set_blend_mode(sys::TextureBlendMode::blend);
+
+	// Per-step alpha ramp between black and the image (palette fades don't apply to
+	// the RGBA splash/bezel textures).
+	for (auto i = 0; i <= steps; ++i)
+	{
+		const auto ramp = (steps == 0) ? 255 : (255 * i) / steps;
+		const auto alpha = static_cast<std::uint8_t>(fade_in ? ramp : (255 - ramp));
+
+		fullscreen_texture_->set_alpha_mod(alpha);
+		renderer_->set_draw_color(opaque_black);
+		renderer_->clear();
+		fullscreen_texture_->copy(nullptr, nullptr);
+		renderer_->present();
+
+		if (steps != 0 && i != steps && !vid_has_vsync)
+		{
+			VL_WaitVBL(1);
+		}
+	}
+}
+
+void SwVideo::set_linc_layer(int layer, const bstone::Rgba8* src, int width, int height)
+try {
+	if (layer < 0 || layer >= vid_linc_layer_count ||
+		src == nullptr || width <= 0 || height <= 0)
+	{
+		return;
+	}
+
+	auto texture_param = sys::TextureInitParam{};
+	texture_param.pixel_format = sys::PixelFormat::b8g8r8a8;
+	texture_param.access = sys::TextureAccess::streaming;
+	texture_param.width = width;
+	texture_param.height = height;
+
+	auto& texture = linc_layers_[layer];
+	texture = nullptr;
+	texture = renderer_->make_texture(texture_param);
+
+	upload_rgba8(*texture, src, width, height);
+} BSTONE_END_FUNC_CATCH_ALL_THROW_NESTED
+
+void SwVideo::present_fullscreen_rgba(
+	const bstone::Rgba8* src, int width, int height, int fade_ticks)
+try {
+	if (src == nullptr || width <= 0 || height <= 0)
+	{
+		return;
+	}
+
+	// (Re)create a streaming BGRA texture sized to the source image. The texture
+	// need not match the VGA buffer; copy(nullptr, nullptr) scales it across the
+	// whole native render target.
+	auto texture_param = sys::TextureInitParam{};
+	texture_param.pixel_format = sys::PixelFormat::b8g8r8a8;
+	texture_param.access = sys::TextureAccess::streaming;
+	texture_param.width = width;
+	texture_param.height = height;
+
+	// Release any previous splash texture before allocating the new one (the
+	// texture pool has a small fixed capacity).
+	fullscreen_texture_ = nullptr;
+	fullscreen_texture_ = renderer_->make_texture(texture_param);
+
+	upload_rgba8(*fullscreen_texture_, src, width, height);
+
+	// Fade in from black (0 -> full alpha).
+	fade_fullscreen(fade_ticks, true);
+
+	screenfaded = false;
+} BSTONE_END_FUNC_CATCH_ALL_THROW_NESTED
+
+void SwVideo::fade_out_fullscreen(int fade_ticks)
+try {
+	// Fade out to black (full -> 0 alpha).
+	if (fullscreen_texture_)
+	{
+		fade_fullscreen(fade_ticks, false);
+	}
+
+	// Leave the screen cleared to black for the next page's fade-in.
+	renderer_->set_draw_color(opaque_black);
+	renderer_->clear();
+	renderer_->present();
+
+	screenfaded = true;
+} BSTONE_END_FUNC_CATCH_ALL_THROW_NESTED
+
+>>>>>>> theirs
 // HW
 //
 
@@ -867,6 +1153,32 @@ void SwVideo::calculate_dimensions(int window_width, int window_height)
 		.width = static_cast<float>(vid_layout_.screen_width_4x3),
 		.height = static_cast<float>(vid_layout_.screen_height),
 	};
+
+	// tvOS LINC screen cutout: stretch the 320x200 UI to fill the dark monitor
+	// region of the bezel art (linc.png), pinned to its measured pixel bounds.
+	// The fill uses all the screen space (the concept art fills the monitor edge
+	// to edge); the slight vertical stretch lands near the VGA's intended 4:3.
+	{
+		const auto win_w = vid_layout_.window_width;
+		const auto win_h = vid_layout_.window_height;
+
+		ui_linc_dst_rect_ = sys::Rectangle
+		{
+			static_cast<int>(0.1017 * win_w), // main screen: x=170 of 1672
+			static_cast<int>(0.1318 * win_h), // y=124 of 941
+			static_cast<int>(0.4779 * win_w), // w=799
+			static_cast<int>(0.6833 * win_h), // h=643
+		};
+
+		// Second screen (revealed by the open panel): x1094 y161 w424 h296.
+		ui_linc_2nd_dst_rect_ = sys::Rectangle
+		{
+			static_cast<int>(0.6543 * win_w),
+			static_cast<int>(0.1711 * win_h),
+			static_cast<int>(0.2536 * win_w),
+			static_cast<int>(0.3146 * win_h),
+		};
+	}
 
 	// UI stretched rect
 	//

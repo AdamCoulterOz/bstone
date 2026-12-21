@@ -339,6 +339,8 @@ void in_set_is_mouse_enabled(bool is_enabled);
 
 int in_get_mouse_sensitivity();
 void in_set_mouse_sensitivity(int sensitivity);
+int in_get_stick_sensitivity() noexcept;
+void in_set_stick_sensitivity(int sensitivity);
 
 // DEBUG - put names in prototypes
 
@@ -365,6 +367,10 @@ extern bool in_is_mouse_grabbed;
 bool in_grab_mouse(bool grab);
 void in_handle_events();
 void in_get_mouse_deltas(int& dx, int& dy);
+
+// Current raw game-controller stick values, -32768..32767 (the deadzone is applied
+// by the movement code, not here). Returns true if a controller stick is being moved.
+bool in_get_gamepad_move(int& left_x, int& left_y, int& right_x);
 void in_clear_mouse_deltas();
 bool in_is_binding_pressed(BindingId binding_id);
 void in_reset_binding_state(BindingId binding_id);

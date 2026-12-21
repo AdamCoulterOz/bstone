@@ -20,6 +20,7 @@ namespace bstone::sys {
 class SystemMgr
 {
 public:
+<<<<<<< ours
 	SystemMgr() = default;
 	virtual ~SystemMgr() = default;
 
@@ -27,6 +28,26 @@ public:
 	virtual AudioMgr& get_audio_mgr() = 0;
 	virtual EventMgr& get_event_mgr() = 0;
 	virtual VideoMgr& get_video_mgr() = 0;
+=======
+	SystemMgr();
+	virtual ~SystemMgr();
+
+	Logger& get_logger();
+	AudioMgr& get_audio_mgr();
+	EventMgr& get_event_mgr();
+	VideoMgr& get_video_mgr();
+
+	// Opens a URL/URI in the system-provided default application.
+	void open_url(const char* url);
+
+private:
+	virtual Logger& do_get_logger() = 0;
+	virtual AudioMgr& do_get_audio_mgr() = 0;
+	virtual EventMgr& do_get_event_mgr() = 0;
+	virtual VideoMgr& do_get_video_mgr() = 0;
+
+	virtual void do_open_url(const char* url) = 0;
+>>>>>>> theirs
 };
 
 // ======================================

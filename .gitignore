@@ -1,4 +1,8 @@
 build/
+<<<<<<< ours
+=======
+build-tvos/
+>>>>>>> theirs
 build-*/
 data/
 .vscode/

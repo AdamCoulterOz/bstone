@@ -5,8 +5,16 @@ Copyright (c) 2013-2024 Boris I. Bendovsky (bibendovsky@hotmail.com) and Contrib
 SPDX-License-Identifier: GPL-2.0-or-later
 */
 
+<<<<<<< ours
+=======
+// The game's main() lives here; the OS entry glue (the platform bootstrap and the
+// Windows UTF-8 argv shim) is contained in bstone_entry_point.cpp.
+
+>>>>>>> theirs
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
+#include <cstdlib>
 #include <algorithm>
 #include <chrono>
 #include <format>
@@ -16,7 +24,11 @@ SPDX-License-Identifier: GPL-2.0-or-later
 #include <string>
 #include <string_view>
 #include <thread>
+<<<<<<< ours
 #include <type_traits>
+=======
+#include <vector>
+>>>>>>> theirs
 #include "3d_def.h"
 #include "jm_lzh.h"
 #include "jm_tp.h"
@@ -32,11 +44,14 @@ SPDX-License-Identifier: GPL-2.0-or-later
 #include "bstone_content_path.h"
 #include "bstone_endian.h"
 #include "bstone_entry_point.h"
+#include "bstone_platform.h"
 #include "bstone_exception.h"
 #include "bstone_exception_utils.h"
 #include "bstone_four_cc.h"
 #include "bstone_fs_utils.h"
 #include "bstone_globals.h"
+#include "bstone_icloud.h"
+#include "bstone_image_decoder.h"
 #include "bstone_logger.h"
 #include "bstone_math.h"
 #include "bstone_memory_stream.h"
@@ -7192,6 +7207,11 @@ void read_high_scores()
 
 	auto scores_path = get_profile_dir() + get_score_file_name();
 
+#if BSTONE_TVOS
+	// Restore high scores from iCloud if tvOS purged the local copy, before reading.
+	bstone::icloud::pull_save_file_if_missing(scores_path);
+#endif
+
 	auto scores = HighScores{};
 	scores.resize(MaxScores);
 
@@ -7281,6 +7301,11 @@ static void write_high_scores()
 		stream.close();
 
 		bstone::fs_utils::rename_with_overwrite(tmp_scores_path, scores_path);
+
+#if BSTONE_TVOS
+		// Mirror high scores to iCloud so they survive a tvOS storage purge.
+		bstone::icloud::push_save_file(scores_path);
+#endif
 	}
 	catch (const std::exception& ex)
 	{
@@ -7755,6 +7780,11 @@ void read_text_config()
 
 void ReadConfig()
 {
+#if BSTONE_TVOS
+	// Restore config from iCloud if tvOS purged the local copy, before reading it.
+	bstone::icloud::pull_save_file_if_missing(get_profile_dir() + text_config_file_name);
+#endif
+
 	read_text_config();
 }
 
@@ -7943,6 +7973,11 @@ void unarchive_bitset(
 void WriteConfig()
 {
 	write_text_config();
+
+#if BSTONE_TVOS
+	// Mirror config to iCloud so settings survive a tvOS storage purge.
+	bstone::icloud::push_save_file(get_profile_dir() + text_config_file_name);
+#endif
 }
 
 
@@ -8973,6 +9008,10 @@ bool LoadTheGame(
 {
 	bool is_succeed = true;
 
+#if BSTONE_TVOS
+	bstone::icloud::pull_save_file_if_missing(file_name);
+#endif
+
 	auto file_stream = bstone::FileStream{};
 
 	if (!file_stream.open(file_name.c_str(), bstone::sys::FileMode::read))
@@ -9366,6 +9405,10 @@ bool SaveTheGame(
 		return false;
 	}
 
+#if BSTONE_TVOS
+	bstone::icloud::push_save_file(file_name);
+#endif
+
 	return true;
 }
 
@@ -9723,6 +9766,162 @@ void Quit()
 	throw QuitException{};
 }
 
+#if BSTONE_TVOS
+// Loads + decodes a bundled PNG (data_dir_ + rel_path) into rgba. Returns false
+// if the file is absent or fails to decode. The most recently decoded image is
+// cached (single entry) so the attract loop doesn't re-read and re-inflate the
+// same full-screen PNG (e.g. title.png) every cycle; one entry keeps the footprint
+// to a single image on the memory-constrained device.
+bool TvosLoadPng(const char* rel_path, int& width, int& height, bstone::Rgba8Buffer& rgba)
+{
+	static std::string cached_path;
+	static bool cached_ok = false;
+	static int cached_width = 0;
+	static int cached_height = 0;
+	static bstone::Rgba8Buffer cached_rgba;
+
+	// A hit requires a prior decode of this same path (cached_path is empty until
+	// the first call, and no real rel_path is empty).
+	if (!cached_path.empty() && cached_path == rel_path)
+	{
+		width = cached_width;
+		height = cached_height;
+		rgba = cached_rgba;
+		return cached_ok;
+	}
+
+	width = 0;
+	height = 0;
+	rgba = bstone::Rgba8Buffer{};
+
+	const auto decode_file = [&]() -> bool
+	{
+		const auto path = data_dir_ + rel_path;
+
+		std::FILE* file = std::fopen(path.c_str(), "rb");
+
+		if (file == nullptr)
+		{
+			return false;
+		}
+
+		std::fseek(file, 0, SEEK_END);
+		const auto file_size = std::ftell(file);
+		std::fseek(file, 0, SEEK_SET);
+
+		if (file_size <= 0)
+		{
+			std::fclose(file);
+			return false;
+		}
+
+		auto bytes = std::vector<unsigned char>(static_cast<std::size_t>(file_size));
+		const auto read_count = std::fread(bytes.data(), 1, bytes.size(), file);
+		std::fclose(file);
+
+		if (read_count != bytes.size())
+		{
+			return false;
+		}
+
+		try
+		{
+			auto decoder = bstone::make_image_decoder(bstone::ImageDecoderType::png);
+			decoder->decode(bytes.data(), static_cast<int>(bytes.size()), width, height, rgba);
+		}
+		catch (...)
+		{
+			return false;
+		}
+
+		return width > 0 && height > 0 && !rgba.empty();
+	};
+
+	const auto ok = decode_file();
+
+	cached_path = rel_path;
+	cached_ok = ok;
+	cached_width = ok ? width : 0;
+	cached_height = ok ? height : 0;
+	cached_rgba = ok ? rgba : bstone::Rgba8Buffer{};
+
+	return ok;
+}
+
+// Loads a bundled custom 16:9 splash PNG and presents it full-screen with a
+// fade-in. Returns false if absent/undecodable so the caller falls back.
+bool TryShowCustomSplash(const char* rel_path, int fade_in_ticks)
+{
+	auto width = 0;
+	auto height = 0;
+	auto rgba = bstone::Rgba8Buffer{};
+
+	if (!TvosLoadPng(rel_path, width, height, rgba))
+	{
+		return false;
+	}
+
+	VL_PresentFullscreenRgba(rgba.data(), width, height, fade_in_ticks);
+	return true;
+}
+
+// Uploads the LINC bezel background (linc.png) once. Silently does nothing if
+// the file is missing (the screens then fall back to a plain black bezel).
+void TvosEnsureLincBackground()
+{
+	static bool attempted = false;
+
+	if (attempted)
+	{
+		return;
+	}
+
+	attempted = true;
+
+	auto width = 0;
+	auto height = 0;
+	auto rgba = bstone::Rgba8Buffer{};
+
+	struct LincLayerFile { const char* file; int layer; };
+
+	static const LincLayerFile linc_files[] =
+	{
+		{"linc-clean.png", vid_linc_bezel},
+		{"linc-light-red.png", vid_linc_light_red},
+		{"linc-light-green.png", vid_linc_light_green},
+		{"linc-light-amber.png", vid_linc_light_amber},
+	};
+
+	for (const auto& lf : linc_files)
+	{
+		if (TvosLoadPng(lf.file, width, height, rgba))
+		{
+			VL_SetLincLayer(lf.layer, rgba.data(), width, height);
+		}
+	}
+
+	// The second-screen images render with the original (non-rust) palette.
+	VL_SetLincTruePalette(vgapal);
+}
+#endif // BSTONE_TVOS
+
+#if BSTONE_TVOS
+void TvosLincBegin()
+{
+	VW_BuildRustPalette();
+	TvosEnsureLincBackground();
+	vid_tvos_linc = true;
+}
+
+void TvosLincEnd()
+{
+	vid_tvos_linc = false;
+}
+#else
+void TvosLincBegin() {}
+void TvosLincEnd() {}
+#endif // BSTONE_TVOS
+
 void DemoLoop()
 {
 	bool breakit;
@@ -9777,6 +9976,15 @@ void DemoLoop()
 				//
 				breakit = false;
 
+				bool custom_title = false;
+#if BSTONE_TVOS
+				// tvOS: replace the title with a bundled full-screen 16:9 image if
+				// present; otherwise fall through to the original VGA title page.
+				custom_title = TryShowCustomSplash("title.png", 30);
+#endif
+
+				if (!custom_title)
+				{
 				if (assets_info.is_aog())
 				{
 					CA_CacheScreen(TITLEPIC);
@@ -9853,30 +10061,44 @@ void DemoLoop()
 
 					breakit |= fizzle.present();
 				}
+				} // if (!custom_title)
 
 				if (breakit || IN_UserInput(TickBase * 6))
 				{
 					break;
 				}
 
-				VW_FadeOut();
+#if BSTONE_TVOS
+				if (custom_title)
+				{
+					VL_FadeOutFullscreen(30);
+				}
+				else
+#endif
+				{
+					VW_FadeOut();
+				}
 
 				//
 				// credits page
 				//
+				TvosLincBegin();
 				DrawCreditsPage();
 				VW_UpdateScreen();
 				VW_FadeIn();
 				if (IN_UserInput(TickBase * 6))
 				{
+					TvosLincEnd();
 					break;
 				}
 				VW_FadeOut();
+				TvosLincEnd();
 
 
 				//
 				// high scores
 				//
+				TvosLincBegin();
 				CA_CacheScreen(BACKGROUND_SCREENPIC);
 				DrawHighScores();
 				VW_UpdateScreen();
@@ -9884,9 +10106,11 @@ void DemoLoop()
 
 				if (IN_UserInput(TickBase * 9))
 				{
+					TvosLincEnd();
 					break;
 				}
 				VW_FadeOut();
+				TvosLincEnd();
 			}
 
 			vid_is_movie = false;
@@ -9952,6 +10176,58 @@ int main(
 	int argc,
 	char* argv[])
 {
+<<<<<<< ours
+=======
+#ifdef __vita__
+	scePowerSetArmClockFrequency(444);
+	scePowerSetBusClockFrequency(222);
+	scePowerSetGpuClockFrequency(222);
+	scePowerSetGpuXbarClockFrequency(166);
+	sceAppUtilInit(&(SceAppUtilInitParam)
+	{}, & (SceAppUtilBootParam)
+	{});
+	SceAppUtilAppEventParam eventParam;
+	memset(&eventParam, 0, sizeof(SceAppUtilAppEventParam));
+	sceAppUtilReceiveAppEvent(&eventParam);
+
+	if (eventParam.type == 0x05)
+	{
+		argc++;
+		const char* pargv[argc];
+		for (int i = 0; i < argc - 1; i++)
+		{
+			pargv[i] = argv[i];
+		}
+#ifdef VITATEST
+		const char* newarg = "--cheats";
+#else
+		const char* newarg = "--ps";
+#endif
+		pargv[argc - 1] = newarg;
+		g_args.initialize(argc, pargv);
+	}
+	else
+	{
+		g_args.initialize(argc, argv);
+	}
+#elif BSTONE_TVOS
+	// tvOS: force full Aliens of Gold so the native content picker doesn't block
+	// at startup (the bundled .BS6 data is detectable as both AOG and AOG SW).
+	{
+		static char aog_arg[] = "--aog";
+		char* pargv[8];
+		int pargc = 0;
+
+		for (int i = 0; i < argc && pargc < 7; ++i)
+		{
+			pargv[pargc++] = argv[i];
+		}
+
+		pargv[pargc++] = aog_arg;
+		g_args.initialize(pargc, pargv);
+	}
+#else
+>>>>>>> theirs
 	g_args.initialize(argc, argv);
 
 	const auto opt_is_log_sync = g_args.has_option("log_sync");
@@ -10035,6 +10311,10 @@ int main(
 
 		freed_main();
 
+#if BSTONE_TVOS
+		bstone::icloud::restore_saves(get_profile_dir());
+#endif
+
 		DemoLoop();
 	}
 	catch (const QuitException&)
@@ -10047,6 +10327,23 @@ int main(
 	}
 
 	pre_quit();
+
+#if BSTONE_TVOS
+	// tvOS: returning from main() leaves the app alive on a torn-down (grey)
+	// screen, so terminate the process on a clean quit (config is already saved
+	// by pre_quit). Use _Exit, NOT exit: exit() runs the C++ static destructors,
+	// and the global memory pools assert because they still hold live allocations
+	// during a hard quit. _Exit terminates immediately; the OS reclaims memory.
+	if (!is_failed)
+	{
+		if (bstone::globals::logger != nullptr)
+		{
+			bstone::globals::logger->flush();
+		}
+
+		std::_Exit(0);
+	}
+#endif
 
 	bstone::globals::sys_mouse_mgr = nullptr;
 	bstone::globals::sys_window_mgr = nullptr;
@@ -10125,6 +10422,7 @@ int main(
 
 void InitDestPath()
 {
+<<<<<<< ours
 	// GOG
 	const bstone::AssetPath gog_asset_path = bstone::make_content_path(bstone::ContentPathProvider::gog);
 	// Steam
@@ -10149,6 +10447,42 @@ void InitDestPath()
 	// mod_dir
 	constexpr std::string_view mod_dir_option_name{"mod_dir"};
 	std::string mod_dir{};
+=======
+	const auto requested_data_dir = g_args.get_option_value("data_dir");
+
+	if (requested_data_dir.is_empty())
+	{
+#if BSTONE_TVOS
+		// tvOS: the game data ships read-only inside the app bundle. The system
+		// base path (bstone::sys::SpecialPath::get_base_path) resolves to it.
+		constexpr auto base_buffer_size = 4096;
+		std::string base_dir;
+		base_dir.resize(base_buffer_size);
+
+		const auto base_path_size = bstone::sys::SpecialPath::get_base_path(
+			&base_dir.front(),
+			base_buffer_size);
+
+		base_dir.resize(static_cast<std::size_t>(base_path_size));
+
+		is_data_dir_custom_ = true;
+		data_dir_ = base_dir;
+#else
+		data_dir_ = get_default_data_dir();
+#endif
+	}
+	else
+	{
+		is_data_dir_custom_ = true;
+		data_dir_.assign(requested_data_dir.cbegin(), requested_data_dir.cend());
+	}
+
+	data_dir_ = bstone::fs_utils::normalize_path(
+		bstone::fs_utils::append_path_separator(data_dir_));
+
+	constexpr auto mod_dir_option_name = bstone::StringView{"mod_dir"};
+
+>>>>>>> theirs
 	if (g_args.has_option(mod_dir_option_name))
 		mod_dir = g_args.get_option_value(mod_dir_option_name);
 	mod_dir = bstone::fs_utils::normalize_path(bstone::fs_utils::append_path_separator(mod_dir));

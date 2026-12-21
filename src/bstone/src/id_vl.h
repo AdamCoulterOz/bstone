@@ -186,6 +186,36 @@ extern bool vid_is_3d;
 // Is it intro/outro/you-win/etc?
 extern bool vid_is_movie;
 
+// tvOS: the front-end LINC bezel is showing (new full-screen bg + the UI is
+// letterboxed, transparent, into the screen cutout, recoloured to rust).
+extern bool vid_tvos_linc;
+
+// tvOS LINC: the UI palette index used for opaque menu/panel backgrounds, drawn
+// transparent under the bezel so only text/cursor/box show. 0xFF = none.
+extern std::uint8_t vid_linc_bg_index;
+
+// tvOS LINC: while set, the text presenter (mission briefing / credits) draws its
+// background fills transparently — they still clear the previous screen/page but
+// render invisible so the text sits directly on the bezel.
+extern bool vid_linc_tp_transparent;
+
+// tvOS LINC: set while a mission briefing is on screen (red context light).
+extern bool vid_linc_briefing;
+
+// tvOS LINC: set while an in-game (paused) menu is on screen vs the front-end, to
+// pick the amber context light instead of green.
+extern bool vid_linc_ingame;
+
+// tvOS LINC second screen (new-mission flow). vid_linc_2nd_buffer_ is the
+// redirected image buffer; vid_linc_second_active drives the open panel + the
+// second-screen render; vid_linc_2nd_begin/end route draws into the buffer.
+extern VgaBuffer vid_linc_2nd_buffer_;
+extern bool vid_linc_second_active;
+extern int vid_linc_2nd_w;
+extern int vid_linc_2nd_h;
+void vid_linc_2nd_begin();
+void vid_linc_2nd_end();
+
 extern bstone::SpriteCache vid_sprite_cache;
 
 extern double height_compensation_factor;
@@ -230,6 +260,39 @@ void VL_FadeIn(
 	int end,
 	const std::uint8_t* palette,
 	int steps);
+
+// Custom full-screen image (tvOS splash). See SwVideo::present_fullscreen_rgba.
+void VL_PresentFullscreenRgba(
+	const bstone::Rgba8* src,
+	int width,
+	int height,
+	int fade_ticks);
+
+void VL_FadeOutFullscreen(int fade_ticks);
+
+// Loads + presents a bundled custom 16:9 splash PNG (data_dir_ + name) full-screen;
+// returns false if absent/undecodable so the caller falls back to the original pic.
+// Defined (tvOS only) in 3d_main.cpp; never referenced on non-tvOS builds.
+bool TryShowCustomSplash(const char* rel_path, int fade_in_ticks);
+
+// tvOS LINC bezel layers (full-screen RGBA8): one static bezel + three lights.
+enum
+{
+	vid_linc_bezel,       // the single static terminal bezel (both screens always shown)
+	vid_linc_light_red,   // briefing alert
+	vid_linc_light_green, // front-end idle
+	vid_linc_light_amber, // in-game
+	vid_linc_layer_count
+};
+
+void VL_SetLincLayer(int layer, const bstone::Rgba8* src, int width, int height);
+void VL_SetLincTruePalette(const std::uint8_t* vga_palette);
+
+// tvOS: begin/end the front-end LINC bezel treatment around a menu / high-scores
+// / credits screen. Begin loads the bezel + rust palette and sets vid_tvos_linc;
+// end clears it. No-ops on non-tvOS builds. Defined in 3d_main.cpp.
+void TvosLincBegin();
+void TvosLincEnd();
 
 void VL_Plot(
 	int x,

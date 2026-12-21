@@ -23,11 +23,25 @@ SPDX-License-Identifier: GPL-2.0-or-later
 //      DEBUG - there are more globals
 //
 
+<<<<<<< ours
+=======
+#include <array>
+#include <cstdint>
+#include <cstring>
+#include <iterator>
+>>>>>>> theirs
 #include "id_ca.h"
 #include "id_heads.h"
 #include "id_in.h"
 #include "id_sd.h"
 #include "id_vl.h"
+<<<<<<< ours
+=======
+#include "bstone_ascii.h"
+#include "bstone_char_conv.h"
+#include <string>
+
+>>>>>>> theirs
 #include "bstone_globals.h"
 #include "bstone_string_builder.h"
 #include "bstone_sys_keyboard_key.h"
@@ -154,12 +168,25 @@ auto in_mouse_sensitivity_cvar = bstone::CVar{
 	in_mouse_sensitivity_cvar_min,
 	in_mouse_sensitivity_cvar_max};
 
+// in_stick_sensitivity (analogue-stick sensitivity, percent 25..200; 100 = unchanged)
+
+constexpr auto in_stick_sensitivity_cvar_name = bstone::StringView{"in_stick_sensitivity"};
+
+auto in_stick_sensitivity_cvar = bstone::CVar{
+	bstone::CVarInt32Tag{},
+	in_stick_sensitivity_cvar_name,
+	bstone::CVarFlags::archive,
+	default_stick_sensitivity,
+	min_stick_sensitivity,
+	max_stick_sensitivity};
+
 } // namespace
 
 void in_initialize_cvars(bstone::CVarMgr& cvar_mgr)
 {
 	cvar_mgr.add(in_is_mouse_enabled_cvar);
 	cvar_mgr.add(in_mouse_sensitivity_cvar);
+	cvar_mgr.add(in_stick_sensitivity_cvar);
 }
 
 bool in_grab_mouse(bool grab)
@@ -790,6 +817,153 @@ void in_handle_window(const bstone::sys::WindowEvent& e)
 	}
 }
 
+// ==========================================================================
+// Game controller
+// ==========================================================================
+
+int in_gc_left_x = 0;  // -32768..32767
+int in_gc_left_y = 0;
+int in_gc_right_x = 0;
+bool in_gc_dpad_up = false;
+bool in_gc_dpad_down = false;
+bool in_gc_dpad_left = false;
+bool in_gc_dpad_right = false;
+
+constexpr auto in_gc_trigger_threshold = 16384;
+constexpr auto in_gc_nav_threshold = 16384;
+
+// Several controller buttons map to the same key (A and RB both -> Use; L3/R3/LB all
+// -> Run), so each key is reference-counted and released only when the last button
+// holding it lets go. Indexed by ScanCode; sized to match the Keyboard bitset.
+std::array<std::uint8_t, NumCodes> in_gc_key_refcount{};
+
+// The analogue triggers deliver level (not edge) events, so their on/off transition
+// is tracked here to keep the reference counting balanced.
+bool in_gc_left_trigger_down = false;
+bool in_gc_right_trigger_down = false;
+
+// update_last_scan is false for gameplay/modifier keys (movement, weapon, run,
+// attack) so they don't pollute LastScan, which the menus poll for typed input.
+void in_gc_set_key(ScanCode scan_code, bool is_pressed, bool update_last_scan = true)
+{
+	auto& ref_count = in_gc_key_refcount[static_cast<std::size_t>(scan_code)];
+
+	if (is_pressed)
+	{
+		++ref_count;
+		Keyboard[scan_code] = true;
+
+		if (update_last_scan)
+		{
+			LastScan = scan_code;
+		}
+	}
+	else if (ref_count > 0)
+	{
+		--ref_count;
+
+		if (ref_count == 0)
+		{
+			Keyboard[scan_code] = false;
+		}
+	}
+}
+
+void in_handle_gamepad_button(const bstone::sys::GamepadButtonEvent& e)
+{
+	using Gb = bstone::sys::GamepadButton;
+	const auto is_pressed = e.is_pressed;
+
+	switch (e.button)
+	{
+		case Gb::a:
+			in_gc_set_key(ScanCode::sc_space, is_pressed); // use / menu confirm
+			in_gc_set_key(ScanCode::sc_y, is_pressed);     // also answer "press Y" confirmations
+			break;
+		case Gb::y: in_gc_set_key(ScanCode::sc_y, is_pressed); break;                   // "press Y" confirm
+		case Gb::b: in_gc_set_key(ScanCode::sc_escape, is_pressed); break;              // back / open menu
+		case Gb::start: in_gc_set_key(ScanCode::sc_escape, is_pressed); break;          // pause menu (resume/save/load/options)
+		case Gb::back: in_gc_set_key(ScanCode::sc_tab, is_pressed); break;              // stats
+		case Gb::left_stick: in_gc_set_key(ScanCode::sc_left_shift, is_pressed, false); break;    // run (L3)
+		case Gb::right_stick: in_gc_set_key(ScanCode::sc_left_shift, is_pressed, false); break;   // run (R3)
+		case Gb::left_shoulder: in_gc_set_key(ScanCode::sc_left_shift, is_pressed, false); break; // run (LB)
+		case Gb::right_shoulder:
+			in_gc_set_key(ScanCode::sc_space, is_pressed); // use / confirm (same as A)
+			in_gc_set_key(ScanCode::sc_y, is_pressed);
+			break;
+
+		case Gb::dpad_left: in_gc_set_key(ScanCode::sc_q, is_pressed, false); in_gc_dpad_left = is_pressed; break;     // prev weapon
+		case Gb::dpad_right: in_gc_set_key(ScanCode::sc_e, is_pressed, false); in_gc_dpad_right = is_pressed; break;   // next weapon
+		case Gb::dpad_up: in_gc_set_key(ScanCode::sc_equals, is_pressed, false); in_gc_dpad_up = is_pressed; break;    // radar magnify
+		case Gb::dpad_down: in_gc_set_key(ScanCode::sc_minus, is_pressed, false); in_gc_dpad_down = is_pressed; break; // radar minify
+
+		default: break; // x, guide: unbound for now
+	}
+}
+
+void in_handle_gamepad_axis(const bstone::sys::GamepadAxisEvent& e)
+{
+	using Ga = bstone::sys::GamepadAxis;
+
+	switch (e.axis)
+	{
+		case Ga::left_x: in_gc_left_x = e.value; break;
+		case Ga::left_y: in_gc_left_y = e.value; break;
+		case Ga::right_x: in_gc_right_x = e.value; break;
+
+		case Ga::right_trigger: // attack
+		{
+			const auto is_down = e.value > in_gc_trigger_threshold;
+			if (is_down != in_gc_right_trigger_down)
+			{
+				in_gc_right_trigger_down = is_down;
+				in_gc_set_key(ScanCode::sc_control, is_down, false);
+			}
+			break;
+		}
+		case Ga::left_trigger: // strafe modifier
+		{
+			const auto is_down = e.value > in_gc_trigger_threshold;
+			if (is_down != in_gc_left_trigger_down)
+			{
+				in_gc_left_trigger_down = is_down;
+				in_gc_set_key(ScanCode::sc_alt, is_down, false);
+			}
+			break;
+		}
+
+		default: break;
+	}
+}
+
+// Clear all game-controller-derived input to neutral. Called when the controller
+// disconnects (its axis/button events stop arriving, so the last values would
+// otherwise stay frozen) and from in_reset_state().
+void in_reset_gamepad_state()
+{
+	in_gc_left_x = 0;
+	in_gc_left_y = 0;
+	in_gc_right_x = 0;
+	in_gc_dpad_up = false;
+	in_gc_dpad_down = false;
+	in_gc_dpad_left = false;
+	in_gc_dpad_right = false;
+	in_gc_left_trigger_down = false;
+	in_gc_right_trigger_down = false;
+
+	// Release every key any controller button or trigger currently holds, so
+	// movement, attack, run and strafe never stick on after a disconnect. Clear the
+	// reference count and the key together so a multi-button hold can't leave one set.
+	for (std::size_t i = 0; i < in_gc_key_refcount.size(); ++i)
+	{
+		if (in_gc_key_refcount[i] != 0)
+		{
+			in_gc_key_refcount[i] = 0;
+			Keyboard[static_cast<int>(i)] = false;
+		}
+	}
+}
+
 } // namespace
 
 void in_handle_events()
@@ -803,6 +977,21 @@ void in_handle_events()
 		{
 			case bstone::sys::EventType::keyboard:
 				in_handle_keyboard(e.keyboard);
+<<<<<<< ours
+=======
+				break;
+
+			case bstone::sys::EventType::gamepad_button:
+				in_handle_gamepad_button(e.gamepad_button);
+				break;
+
+			case bstone::sys::EventType::gamepad_axis:
+				in_handle_gamepad_axis(e.gamepad_axis);
+				break;
+
+			case bstone::sys::EventType::gamepad_removed:
+				in_reset_gamepad_state();
+>>>>>>> theirs
 				break;
 
 			case bstone::sys::EventType::mouse_motion:
@@ -934,6 +1123,40 @@ void IN_ReadControl(std::int16_t, ControlInfo* control_info)
 			}
 		}
 
+		// Handle game controller (D-pad / left stick) for menu navigation.
+		//
+		if (ControlTypeUsed == ctrl_None)
+		{
+			auto gc_mx = motion_None;
+			auto gc_my = motion_None;
+
+			if (in_gc_dpad_up || in_gc_left_y < -in_gc_nav_threshold)
+			{
+				gc_my = motion_Up;
+			}
+			else if (in_gc_dpad_down || in_gc_left_y > in_gc_nav_threshold)
+			{
+				gc_my = motion_Down;
+			}
+
+			if (in_gc_dpad_left || in_gc_left_x < -in_gc_nav_threshold)
+			{
+				gc_mx = motion_Left;
+			}
+			else if (in_gc_dpad_right || in_gc_left_x > in_gc_nav_threshold)
+			{
+				gc_mx = motion_Right;
+			}
+
+			if (gc_mx != motion_None || gc_my != motion_None)
+			{
+				mx = gc_mx;
+				my = gc_my;
+				realdelta = false;
+				ControlTypeUsed = ctrl_Keyboard;
+			}
+		}
+
 		// Handle mouse input...
 		//
 		if (MousePresent && (ControlTypeUsed == ctrl_None))
@@ -970,6 +1193,17 @@ void IN_ReadControl(std::int16_t, ControlInfo* control_info)
 	control_info->button2 = buttons & (1 << 2);
 	control_info->button3 = buttons & (1 << 3);
 	control_info->dir = DirTable[((my + 1) * 3) + (mx + 1)];
+}
+
+bool in_get_gamepad_move(int& left_x, int& left_y, int& right_x)
+{
+	// Raw axis values; the deadzone and response curve are applied by the
+	// caller (PollControllerMove).
+	left_x = in_gc_left_x;
+	left_y = in_gc_left_y;
+	right_x = in_gc_right_x;
+
+	return left_x != 0 || left_y != 0 || right_x != 0;
 }
 
 ///////////////////////////////////////////////////////////////////////////
@@ -1135,6 +1369,16 @@ void in_set_mouse_sensitivity(int sensitivity)
 	in_mouse_sensitivity_cvar.set_int32(sensitivity);
 }
 
+int in_get_stick_sensitivity() noexcept
+{
+	return in_stick_sensitivity_cvar.get_int32();
+}
+
+void in_set_stick_sensitivity(int sensitivity)
+{
+	in_stick_sensitivity_cvar.set_int32(sensitivity);
+}
+
 void IN_Startup()
 {
 	if (IN_Started)
@@ -1269,6 +1513,7 @@ void in_reset_state()
 	}
 
 	in_clear_mouse_deltas();
+	in_reset_gamepad_state();
 
 	in_is_lalt_pressed = false;
 	in_is_ralt_pressed = false;

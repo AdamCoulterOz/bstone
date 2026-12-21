@@ -28,6 +28,12 @@ SPDX-License-Identifier: GPL-2.0-or-later
 #include "bstone_generic_fizzle_fx.h"
 #include "bstone_globals.h"
 #include "bstone_logger.h"
+<<<<<<< ours
+=======
+#include "bstone_utility.h"
+#include "bstone_rumble.h"
+#include "bstone_scope_exit.h"
+>>>>>>> theirs
 
 
 static int get_wall_page_count()
@@ -3231,6 +3237,8 @@ void DrawWarpIn()
 	vid_is_hud = false;
 }
 
+static bool s_teleport_rumble = false; // drives the teleporter's sine rumble in RotateView
+
 void Warped()
 {
 	vid_is_hud = true;
@@ -3250,7 +3258,15 @@ void Warped()
 
 	iangle = (((player->dir + 4) % 8) >> 1) * 90;
 
-	RotateView(iangle, 2);
+	{
+		// Scope guard so the flag is cleared (and rumble stopped) even if
+		// RotateView throws — otherwise the shared RotateView used for the death
+		// rotation could inherit a leaked teleport rumble.
+		s_teleport_rumble = true;
+		const auto rumble_guard = bstone::make_scope_exit(
+			[]() { s_teleport_rumble = false; bstone::rumble::stop(); });
+		RotateView(iangle, 2);
+	}
 
 	IN_ClearKeysDown();
 	sd_play_player_item_sound(WARPINSND);
@@ -3397,6 +3413,7 @@ void RotateView(
 	std::int16_t change;
 	objtype* obj;
 	bool old_godmode = godmode;
+	int rumble_elapsed = 0;
 
 	if (player->angle > DestAngle)
 	{
@@ -3444,6 +3461,11 @@ void RotateView(
 			}
 			ThreeDRefresh();
 			CalcTics();
+			if (s_teleport_rumble)
+			{
+				rumble_elapsed += tics;
+				bstone::rumble::teleport_tick(rumble_elapsed, 35);
+			}
 		} while (curangle != DestAngle);
 	}
 	else
@@ -3477,6 +3499,11 @@ void RotateView(
 			}
 			ThreeDRefresh();
 			CalcTics();
+			if (s_teleport_rumble)
+			{
+				rumble_elapsed += tics;
+				bstone::rumble::teleport_tick(rumble_elapsed, 35);
+			}
 		} while (curangle != DestAngle);
 	}
 

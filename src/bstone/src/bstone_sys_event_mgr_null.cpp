@@ -26,6 +26,18 @@ public:
 private:
 	Logger& logger_;
 
+<<<<<<< ours
+=======
+private:
+	bool do_is_initialized() const noexcept override;
+
+	bool do_poll_event(Event& e) override;
+
+	void do_set_rumble(
+		std::uint16_t low_frequency, std::uint16_t high_frequency, std::uint32_t duration_ms) override;
+
+private:
+>>>>>>> theirs
 	[[noreturn]] static void not_initialized();
 };
 
@@ -53,7 +65,15 @@ bool EventMgrNull::poll_event([[maybe_unused]] Event& e)
 	not_initialized();
 }
 
+<<<<<<< ours
 [[noreturn]] void EventMgrNull::not_initialized()
+=======
+void NullEventMgr::do_set_rumble(std::uint16_t, std::uint16_t, std::uint32_t)
+{
+}
+
+[[noreturn]] void NullEventMgr::not_initialized()
+>>>>>>> theirs
 {
 	BSTONE_THROW_STATIC_SOURCE("Not initialized.");
 }

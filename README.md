@@ -693,9 +693,18 @@ Supported format: [PNG](http://wikipedia.org/wiki/Portable_Network_Graphics)
 
 Minimum requirements:
 
+<<<<<<< ours
 * C++20 compatible compiler.
 * [CMake 3.24.0](http://cmake.org/)
 * [SDL v3.4.0](http://libsdl.org/)  
+=======
+* C++14 compatible compiler.
+  * [GCC 5.0](http://gcc.gnu.org)
+  * [Clang 3.4](http://clang.llvm.org)
+  * [MSVC (VS 2017 15.0)](http://visualstudio.microsoft.com)
+* [CMake 3.4.0](http://cmake.org/)
+* [SDL v2.0.14](http://libsdl.org/)  
+>>>>>>> theirs
 
 CMake variables:
 * `CMAKE_BUILD_TYPE`  
